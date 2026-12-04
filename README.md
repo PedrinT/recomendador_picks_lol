@@ -18,9 +18,14 @@ Dê dois cliques em **`Abrir recomendador.bat`** (ou rode `python app.py`).
 A janela tem três abas:
 
 - **Ao vivo**: com o LoL aberto, mostra as sugestões durante a seleção de
-  campeões, da melhor pra pior. Clique num campeão pra ver o porquê da nota.
-- **Minha lista**: escolha a rota, busque o campeão e dê dois cliques pra
-  adicionar ou remover. Salva na hora.
+  campeões, da melhor pra pior, com a foto de cada campeão e um destaque pra
+  melhor escolha. Clique num campeão pra ver o porquê da nota.
+- **Minha lista**: escolha a rota e clique nas fotos dos campeões pra colocar ou
+  tirar da lista, como na seleção do jogo. Dá pra filtrar por classe (Lutador,
+  Tanque, Mago, Assassino, Atirador, Suporte), buscar pelo nome e mostrar só os
+  campeões que realmente são jogados naquela rota. Salva na hora.
+
+Na primeira vez que abrir, o app baixa as fotos dos campeões (leva alguns segundos).
 - **Dados**: botões pra coletar partidas, parar e calcular as estatísticas.
 
 Os passos abaixo explicam o mesmo processo pela linha de comando.
