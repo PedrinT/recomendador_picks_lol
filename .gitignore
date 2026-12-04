@@ -1,0 +1,6 @@
+.env
+dados/
+meus_campeoes.txt
+.versao
+__pycache__/
+*.pyc
