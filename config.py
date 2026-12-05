@@ -14,7 +14,7 @@ SETTINGS_PATH = DATA_DIR / "ajustes.json"
 PLATFORM = os.getenv("RIOT_PLATFORM", "br1")
 REGION = os.getenv("RIOT_REGION", "americas")
 QUEUE_SOLO_DUO = 420
-TIERS = ["challenger", "grandmaster"]   # GM+
+TIER_NAMES = {"challenger": "Desafiante", "grandmaster": "Grão-Mestre", "master": "Mestre"}
 
 POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
 POSITION_NAMES = {
@@ -42,7 +42,17 @@ DEFAULT_SETTINGS = {
     "jungle_minimo": 0.70,        # parte das partidas na jungle para ser main
     "jogos_main_minimos": 10,     # partidas analisadas para confirmar que é main
     "patches": 2,                 # usa só os N patches mais recentes (0 = todos)
+    "incluir_mestre": False,      # além de Desafiante e Grão-Mestre
 }
+
+
+def tiers(settings: dict) -> list[str]:
+    """Elos coletados, do mais alto para o mais baixo."""
+    return ["challenger", "grandmaster"] + (["master"] if settings.get("incluir_mestre") else [])
+
+
+def allowed_elos(settings: dict) -> set[str]:
+    return {TIER_NAMES[t] for t in tiers(settings)}
 
 # ---------------- Modelo ----------------
 K_BASE = 60      # suavização do winrate geral do campeão na jungle

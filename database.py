@@ -2,7 +2,7 @@
 import sqlite3
 import time
 
-from config import DATA_DIR, DB_PATH, MIN_DURATION, POSITIONS, SMITE_ID
+from config import DATA_DIR, DB_PATH, MIN_DURATION, POSITIONS, SMITE_ID, allowed_elos
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS partidas (
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS participantes (
 CREATE INDEX IF NOT EXISTS idx_part_match ON participantes(match_id);
 CREATE INDEX IF NOT EXISTS idx_part_puuid ON participantes(puuid);
 
--- jogadores GM+ do BR (vindos da lista de liga) e o que já sabemos deles
+-- jogadores de elo alto do BR (vindos das listas de liga) e o que já sabemos deles
 CREATE TABLE IF NOT EXISTS jogadores (
     puuid          TEXT PRIMARY KEY,
     nick           TEXT,
@@ -121,8 +121,11 @@ def jungle_mains(conn, settings: dict) -> list[dict]:
                   COUNT(p.match_id) AS jogos, SUM(p.rota = 'JUNGLE') AS jg
            FROM jogadores j JOIN participantes p ON p.puuid = j.puuid
            GROUP BY j.puuid""").fetchall()
+    elos = allowed_elos(settings)
     mains = []
     for puuid, nick, elo, pdl, w, l, jogos, jg in rows:
+        if elo not in elos:
+            continue
         total = (w or 0) + (l or 0)
         if total < settings["partidas_minimas"]:
             continue

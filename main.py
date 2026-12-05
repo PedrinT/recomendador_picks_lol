@@ -19,6 +19,8 @@ def _settings(args):
     s = config.load_settings()
     if getattr(args, "winrate", None) is not None:
         s["winrate_minimo"] = args.winrate / 100
+    if getattr(args, "mestre", False):
+        s["incluir_mestre"] = True
     return s
 
 
@@ -144,14 +146,17 @@ def main():
     p = sub.add_parser("coletar", help="baixa partidas dos junglers GM+ do BR")
     p.add_argument("--winrate", type=float, help="winrate mínimo na temporada, em %% (padrão: o do app)")
     p.add_argument("--max", type=int, default=None, help="para depois de N partidas novas")
+    p.add_argument("--mestre", action="store_true", help="inclui jogadores Mestre")
     p.set_defaults(func=cmd_coletar)
 
     p = sub.add_parser("estatisticas", help="calcula counters e sinergias")
     p.add_argument("--winrate", type=float, help="winrate mínimo na temporada, em %%")
+    p.add_argument("--mestre", action="store_true", help="inclui jogadores Mestre")
     p.set_defaults(func=cmd_estatisticas)
 
     p = sub.add_parser("junglers", help="mostra os junglers que passam no filtro")
     p.add_argument("--winrate", type=float, help="winrate mínimo na temporada, em %%")
+    p.add_argument("--mestre", action="store_true", help="inclui jogadores Mestre")
     p.set_defaults(func=cmd_junglers)
 
     p = sub.add_parser("lista", help="vê ou altera sua lista de junglers")

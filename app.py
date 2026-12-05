@@ -825,8 +825,12 @@ class DataTab(ttk.Frame):
         ttk.Button(btns, text="Verificar atualização", command=self.check_update).pack(side="right")
 
         # ajustes do filtro
-        ttk.Label(self, text="Filtro dos junglers (GM+ do BR):", style="Muted.TLabel").pack(
-            anchor="w", padx=14, pady=(10, 2))
+        head = ttk.Frame(self)
+        head.pack(fill="x", padx=14, pady=(10, 2))
+        ttk.Label(head, text="Filtro dos junglers do BR:", style="Muted.TLabel").pack(side="left")
+        self.var_master = tk.BooleanVar(value=bool(self.settings.get("incluir_mestre")))
+        ttk.Checkbutton(head, text="Incluir Mestre (além de Desafiante e Grão-Mestre)",
+                        variable=self.var_master, command=self.save_settings).pack(side="left", padx=(12, 0))
         adj = ttk.Frame(self)
         adj.pack(fill="x", padx=14, pady=(0, 4))
         self.var_wr = tk.StringVar(value=f"{self.settings['winrate_minimo']*100:g}")
@@ -843,7 +847,7 @@ class DataTab(ttk.Frame):
         cb.bind("<<ComboboxSelected>>", lambda e: self.save_settings())
 
         ttk.Label(self, style="Muted.TLabel", wraplength=900, justify="left", text=(
-            "A coleta pega os Desafiantes e Grão-Mestres do BR com o winrate e as partidas mínimas, "
+            "A coleta pega os jogadores dos elos escolhidos com o winrate e as partidas mínimas, "
             "descobre quais são junglers (pelas 5 partidas mais recentes) e baixa as partidas deles. "
             "Rende cerca de 2.500 partidas por hora. Pode parar e continuar quando quiser. Depois de "
             "mudar o filtro, clique em Calcular estatísticas.")).pack(anchor="w", padx=14, pady=(6, 6))
@@ -907,6 +911,7 @@ class DataTab(ttk.Frame):
         except ValueError:
             return
         self.settings["patches"] = {"Último": 1, "Últimos 2": 2, "Últimos 3": 3}.get(self.var_patches.get(), 0)
+        self.settings["incluir_mestre"] = bool(self.var_master.get())
         config.save_settings(self.settings)
         self.update_info()
 

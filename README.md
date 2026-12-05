@@ -41,7 +41,9 @@ algumas horas), depois **Parar → Calcular estatísticas**.
 
 ## Como a coleta funciona
 
-1. Pega a lista de Desafiante e Grão-Mestre do BR, que já traz vitórias e derrotas.
+1. Pega a lista de Desafiante e Grão-Mestre do BR (e de Mestre, se a opção
+   **Incluir Mestre** estiver marcada na aba Dados), que já traz vitórias e derrotas.
+   Os jogadores são processados do maior PDL para o menor.
 2. Fica com quem tem **winrate ≥ 54%** e **≥ 100 partidas** na temporada.
 3. **Triagem**: olha as 5 partidas mais recentes de cada um para saber se é jungler.
    Quem não é fica marcado e só é reconferido depois de 7 dias.
@@ -91,7 +93,7 @@ são alteradas e não vão para o GitHub.
 ## Linha de comando
 
 ```
-python main.py coletar              # coleta
+python main.py coletar              # coleta (--mestre para incluir Mestre)
 python main.py estatisticas         # calcula
 python main.py junglers             # lista os junglers do filtro
 python main.py lista adicionar "Lee Sin, Viego"

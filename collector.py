@@ -1,4 +1,4 @@
-"""Coleta de partidas focada em junglers GM+ do BR.
+"""Coleta de partidas focada em junglers GM+ do BR (opcionalmente Mestre+).
 
 1. Pega a lista de Desafiante e Grão-Mestre (já vem com vitórias e derrotas).
 2. Fica só com quem tem o winrate e as partidas mínimas na temporada.
@@ -13,12 +13,12 @@ from database import (count_matches, has_match, jungle_share_recent, save_match,
                       upsert_player)
 from riot_api import RiotClient
 
-TIER_NAMES = {"challenger": "Desafiante", "grandmaster": "Grão-Mestre", "master": "Mestre"}
+TIER_NAMES = config.TIER_NAMES
 
 
-def refresh_players(client: RiotClient, conn, log=print):
-    """Atualiza a tabela de jogadores com a lista de liga GM+."""
-    for tier in config.TIERS:
+def refresh_players(client: RiotClient, conn, settings: dict, log=print):
+    """Atualiza a tabela de jogadores com as listas de liga dos elos escolhidos."""
+    for tier in config.tiers(settings):
         entries = client.league_entries(tier)
         log(f"{TIER_NAMES.get(tier, tier)}: {len(entries)} jogadores")
         for e in entries:
@@ -33,11 +33,14 @@ def refresh_players(client: RiotClient, conn, log=print):
 
 def candidates(conn, settings: dict) -> list[tuple]:
     """Jogadores que passam no filtro de winrate, do maior PDL para o menor."""
+    elos = config.allowed_elos(settings)
     rows = conn.execute(
-        """SELECT puuid, vitorias, derrotas, triagem_em, triagem_jungle, coletado_em
+        """SELECT puuid, vitorias, derrotas, triagem_em, triagem_jungle, coletado_em, elo
            FROM jogadores ORDER BY pdl DESC""").fetchall()
     out = []
-    for puuid, w, l, triagem_em, triagem_jungle, coletado_em in rows:
+    for puuid, w, l, triagem_em, triagem_jungle, coletado_em, elo in rows:
+        if elo not in elos:
+            continue
         total = (w or 0) + (l or 0)
         if total >= settings["partidas_minimas"] and w / total >= settings["winrate_minimo"]:
             out.append((puuid, triagem_em, triagem_jungle, coletado_em))
@@ -88,7 +91,7 @@ def _known_share(conn, puuid, since_ms) -> tuple[int, float]:
 def collect(client: RiotClient, conn, settings: dict | None = None, max_new: int | None = None,
             log=print, should_stop=lambda: False) -> int:
     settings = settings or config.load_settings()
-    refresh_players(client, conn, log)
+    refresh_players(client, conn, settings, log)
     cands = candidates(conn, settings)
     log(f"Com winrate ≥ {settings['winrate_minimo']*100:.0f}% e ≥ {settings['partidas_minimas']} "
         f"partidas na temporada: {len(cands)} jogadores")
