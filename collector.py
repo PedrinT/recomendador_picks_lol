@@ -1,6 +1,9 @@
-"""Coleta de partidas focada em junglers GM+ do BR (opcionalmente Mestre+).
+"""Coleta de partidas focada em junglers do BR, por perfil de análise.
 
-1. Pega a lista de Desafiante e Grão-Mestre (já vem com vitórias e derrotas).
+- Elo alto: listas de Desafiante, Grão-Mestre e (opcional) Mestre.
+- Elo médio: páginas das listas de Diamante I–IV e Esmeralda I–IV.
+
+1. Pega as listas de liga do perfil (já vêm com vitórias e derrotas).
 2. Fica só com quem tem o winrate e as partidas mínimas na temporada.
 3. Triagem: olha as partidas mais recentes de cada um para saber se é jungler.
    O resultado fica salvo e só é reconferido depois de alguns dias.
@@ -13,21 +16,29 @@ from database import (count_matches, has_match, jungle_share_recent, save_match,
                       upsert_player)
 from riot_api import RiotClient
 
-TIER_NAMES = config.TIER_NAMES
-
-
 def refresh_players(client: RiotClient, conn, settings: dict, log=print):
-    """Atualiza a tabela de jogadores com as listas de liga dos elos escolhidos."""
-    for tier in config.tiers(settings):
-        entries = client.league_entries(tier)
-        log(f"{TIER_NAMES.get(tier, tier)}: {len(entries)} jogadores")
+    """Atualiza a tabela de jogadores com as listas de liga do perfil."""
+    paginas = max(1, int(settings.get("paginas_por_divisao", 1)))
+    for tier, division in config.league_sources(settings):
+        nome = config.elo_name(tier, division)
+        if division is None:
+            entries = client.league_entries(tier)
+        else:
+            entries = []
+            for page in range(1, paginas + 1):
+                chunk = client.league_division(tier, division, page)
+                entries.extend(chunk)
+                if not chunk:
+                    break
+        log(f"{nome}: {len(entries)} jogadores")
         for e in entries:
             puuid = e.get("puuid")
             if not puuid and e.get("summonerId"):
                 puuid = client.puuid_from_summoner_id(e["summonerId"])
             if puuid:
-                upsert_player(conn, puuid, TIER_NAMES.get(tier, tier), e.get("leaguePoints", 0),
-                              e.get("wins", 0), e.get("losses", 0))
+                lp = e.get("leaguePoints", 0)
+                upsert_player(conn, puuid, nome, lp, e.get("wins", 0), e.get("losses", 0),
+                              config.elo_score(tier, division, lp))
     conn.commit()
 
 
@@ -36,7 +47,7 @@ def candidates(conn, settings: dict) -> list[tuple]:
     elos = config.allowed_elos(settings)
     rows = conn.execute(
         """SELECT puuid, vitorias, derrotas, triagem_em, triagem_jungle, coletado_em, elo
-           FROM jogadores ORDER BY pdl DESC""").fetchall()
+           FROM jogadores ORDER BY COALESCE(ordem, 8000 + pdl) DESC""").fetchall()
     out = []
     for puuid, w, l, triagem_em, triagem_jungle, coletado_em, elo in rows:
         if elo not in elos:
@@ -90,9 +101,10 @@ def _known_share(conn, puuid, since_ms) -> tuple[int, float]:
 
 def collect(client: RiotClient, conn, settings: dict | None = None, max_new: int | None = None,
             log=print, should_stop=lambda: False) -> int:
-    settings = settings or config.load_settings()
+    settings = settings or config.profile_settings()
     refresh_players(client, conn, settings, log)
     cands = candidates(conn, settings)
+    log(f"Perfil: {config.PROFILES[settings['perfil']]['nome']}")
     log(f"Com winrate ≥ {settings['winrate_minimo']*100:.0f}% e ≥ {settings['partidas_minimas']} "
         f"partidas na temporada: {len(cands)} jogadores")
     log(f"Partidas já no banco: {count_matches(conn)}")

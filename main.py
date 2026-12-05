@@ -2,7 +2,7 @@
 
 O jeito mais fácil é a interface: python app.py
 Comandos:
-  python main.py coletar        baixa partidas dos junglers GM+ do BR
+  python main.py coletar        baixa partidas dos junglers do BR (--perfil alto|medio)
   python main.py estatisticas   calcula counters e sinergias
   python main.py junglers       mostra os junglers que passam no filtro
   python main.py lista ...      vê ou altera sua lista de junglers
@@ -16,7 +16,7 @@ import config
 
 
 def _settings(args):
-    s = config.load_settings()
+    s = config.profile_settings(perfil=getattr(args, "perfil", None))
     if getattr(args, "winrate", None) is not None:
         s["winrate_minimo"] = args.winrate / 100
     if getattr(args, "mestre", False):
@@ -43,15 +43,17 @@ def cmd_estatisticas(args):
 
     s = build_stats(connect(), _settings(args))
     save_stats(s)
-    print(f"Estatísticas geradas: {s['lados_validos']} partidas de {s['junglers']} junglers "
+    print(f"[{config.PROFILES[s['perfil']]['nome']}] "
+          f"Estatísticas geradas: {s['lados_validos']} partidas de {s['junglers']} junglers "
           f"(patches: {', '.join(s['patches'])}).")
 
 
 def cmd_junglers(args):
     from database import connect, jungle_mains
 
-    mains = jungle_mains(connect(), _settings(args))
-    print(f"{len(mains)} junglers no filtro atual:\n")
+    st = _settings(args)
+    mains = jungle_mains(connect(), st)
+    print(f"[{config.PROFILES[st['perfil']]['nome']}] {len(mains)} junglers no filtro atual:\n")
     for m in mains:
         print(f"  {m['nick']:<28} {m['elo']:<12} {m['pdl']:>5} PDL   WR {m['winrate']*100:5.1f}%   "
               f"jungle {m['jungle']*100:3.0f}%   {m['jogos_coletados']} partidas")
@@ -108,7 +110,7 @@ def cmd_simular(args):
     from stats import load_stats
 
     try:
-        model = Recommender(load_stats())
+        model = Recommender(load_stats(_settings(args)["perfil"]))
     except FileNotFoundError as e:
         sys.exit(str(e))
     champs = load_champions()
@@ -143,20 +145,23 @@ def main():
     parser = argparse.ArgumentParser(description="Recomendador de junglers para LoL")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("coletar", help="baixa partidas dos junglers GM+ do BR")
+    p = sub.add_parser("coletar", help="baixa partidas dos junglers do BR")
     p.add_argument("--winrate", type=float, help="winrate mínimo na temporada, em %% (padrão: o do app)")
     p.add_argument("--max", type=int, default=None, help="para depois de N partidas novas")
     p.add_argument("--mestre", action="store_true", help="inclui jogadores Mestre")
+    p.add_argument("--perfil", choices=list(config.PROFILES), help="alto ou medio (padrão: o ativo no app)")
     p.set_defaults(func=cmd_coletar)
 
     p = sub.add_parser("estatisticas", help="calcula counters e sinergias")
     p.add_argument("--winrate", type=float, help="winrate mínimo na temporada, em %%")
     p.add_argument("--mestre", action="store_true", help="inclui jogadores Mestre")
+    p.add_argument("--perfil", choices=list(config.PROFILES), help="alto ou medio (padrão: o ativo no app)")
     p.set_defaults(func=cmd_estatisticas)
 
     p = sub.add_parser("junglers", help="mostra os junglers que passam no filtro")
     p.add_argument("--winrate", type=float, help="winrate mínimo na temporada, em %%")
     p.add_argument("--mestre", action="store_true", help="inclui jogadores Mestre")
+    p.add_argument("--perfil", choices=list(config.PROFILES), help="alto ou medio (padrão: o ativo no app)")
     p.set_defaults(func=cmd_junglers)
 
     p = sub.add_parser("lista", help="vê ou altera sua lista de junglers")
@@ -170,6 +175,7 @@ def main():
     p.add_argument("--bans", help="ex.: \"Lee Sin\"")
     p.add_argument("--todos", action="store_true", help="ignora sua lista")
     p.add_argument("--top", type=int, default=10)
+    p.add_argument("--perfil", choices=list(config.PROFILES), help="alto ou medio (padrão: o ativo no app)")
     p.set_defaults(func=cmd_simular)
 
     p = sub.add_parser("atualizar", help="baixa a versão mais recente do GitHub")

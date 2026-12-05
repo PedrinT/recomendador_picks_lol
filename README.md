@@ -5,8 +5,13 @@ counter contra o jungler inimigo, confrontos com as outras rotas inimigas e
 sinergia com os aliados (principalmente mid e suporte). Funciona ao vivo, lendo a
 seleção de campeões do cliente aberto.
 
-Os dados vêm só de **junglers mains do GM+ do BR** com bom winrate na temporada,
-para que as estatísticas reflitam como a jungle é jogada no topo do servidor.
+Os dados vêm só de **junglers mains do BR** com bom winrate na temporada, em dois
+perfis de análise, cada um com sua coleta, seu filtro e suas estatísticas:
+
+- **Elo alto**: Desafiante e Grão-Mestre (e Mestre, se quiser).
+- **Elo médio**: Esmeralda IV até Diamante I, onde a quantidade de partidas é bem maior.
+
+O seletor **Análise**, no topo do app, troca o perfil de todas as abas.
 
 ## Instalação
 
@@ -44,9 +49,11 @@ algumas horas), depois **Parar → Calcular estatísticas**.
 
 ## Como a coleta funciona
 
-1. Pega a lista de Desafiante e Grão-Mestre do BR (e de Mestre, se a opção
-   **Incluir Mestre** estiver marcada na aba Dados), que já traz vitórias e derrotas.
-   Os jogadores são processados do maior PDL para o menor.
+1. Pega as listas de liga do perfil, que já trazem vitórias e derrotas:
+   - Elo alto: Desafiante e Grão-Mestre (e Mestre, com **Incluir Mestre** marcado).
+   - Elo médio: Diamante I–IV e Esmeralda I–IV. Cada divisão é paginada
+     (~205 jogadores por página); quantas páginas pegar é ajustável na aba Dados.
+   Os jogadores são processados do elo mais alto para o mais baixo.
 2. Fica com quem tem **winrate ≥ 54%** e **≥ 100 partidas** na temporada.
 3. **Triagem**: olha as 5 partidas mais recentes de cada um para saber se é jungler.
    Quem não é fica marcado e só é reconferido depois de 7 dias.
@@ -96,7 +103,7 @@ são alteradas e não vão para o GitHub.
 ## Linha de comando
 
 ```
-python main.py coletar              # coleta (--mestre para incluir Mestre)
+python main.py coletar --perfil medio   # coleta do elo médio (--mestre inclui Mestre no alto)
 python main.py estatisticas         # calcula
 python main.py junglers             # lista os junglers do filtro
 python main.py lista adicionar "Lee Sin, Viego"

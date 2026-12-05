@@ -8,7 +8,6 @@ import json
 from collections import defaultdict
 
 import config
-from config import STATS_PATH
 from database import jungle_mains
 
 
@@ -22,7 +21,7 @@ def available_patches(conn) -> list[str]:
 
 
 def build_stats(conn, settings: dict | None = None) -> dict:
-    settings = settings or config.load_settings()
+    settings = settings or config.profile_settings()
     patches = available_patches(conn)
     if settings.get("patches"):
         patches = patches[-settings["patches"]:]
@@ -67,6 +66,7 @@ def build_stats(conn, settings: dict | None = None) -> dict:
                 table[k][1] += win
 
     return {
+        "perfil": settings["perfil"],
         "partidas": len(matches),
         "lados_validos": lados,
         "junglers": len(mains),
@@ -79,12 +79,18 @@ def build_stats(conn, settings: dict | None = None) -> dict:
     }
 
 
-def save_stats(stats: dict, path=STATS_PATH):
+def save_stats(stats: dict, path=None):
+    path = path or config.stats_path(stats.get("perfil", "alto"))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(stats), encoding="utf-8")
 
 
-def load_stats(path=STATS_PATH) -> dict:
+def load_stats(perfil: str = "alto", path=None) -> dict:
+    path = path or config.stats_path(perfil)
+    if not path.exists() and perfil == "alto" and config.LEGACY_STATS_PATH.exists():
+        path = config.LEGACY_STATS_PATH   # estatísticas da versão antiga contam como elo alto
     if not path.exists():
-        raise FileNotFoundError("Estatísticas não encontradas. Colete partidas e calcule as estatísticas.")
+        nome = config.PROFILES[perfil]["nome"]
+        raise FileNotFoundError(f"Estatísticas de {nome} não encontradas. "
+                                "Colete partidas e calcule as estatísticas.")
     return json.loads(path.read_text(encoding="utf-8"))

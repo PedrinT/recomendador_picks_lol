@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS participantes (
 CREATE INDEX IF NOT EXISTS idx_part_match ON participantes(match_id);
 CREATE INDEX IF NOT EXISTS idx_part_puuid ON participantes(puuid);
 
--- jogadores de elo alto do BR (vindos das listas de liga) e o que já sabemos deles
+-- jogadores do BR vindos das listas de liga (elo alto e médio) e o que já sabemos deles
 CREATE TABLE IF NOT EXISTS jogadores (
     puuid          TEXT PRIMARY KEY,
     nick           TEXT,
@@ -33,15 +33,21 @@ CREATE TABLE IF NOT EXISTS jogadores (
     atualizado_em  INTEGER,
     triagem_em     INTEGER,      -- quando a função foi conferida
     triagem_jungle REAL,         -- parte das partidas recentes na jungle
-    coletado_em    INTEGER       -- última vez que baixamos as partidas dele
+    coletado_em    INTEGER,      -- última vez que baixamos as partidas dele
+    ordem          INTEGER       -- para processar do elo mais alto ao mais baixo
 );
 """
 
 
 def connect(path=DB_PATH) -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=30)
     conn.executescript(SCHEMA)
+    # bancos criados por versões antigas não têm a coluna "ordem"
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(jogadores)")}
+    if "ordem" not in cols:
+        conn.execute("ALTER TABLE jogadores ADD COLUMN ordem INTEGER")
+        conn.commit()
     return conn
 
 
@@ -88,14 +94,14 @@ def save_match(conn, match: dict) -> bool:
     return True
 
 
-def upsert_player(conn, puuid, elo, pdl, wins, losses):
+def upsert_player(conn, puuid, elo, pdl, wins, losses, ordem=None):
     conn.execute(
-        """INSERT INTO jogadores (puuid, elo, pdl, vitorias, derrotas, atualizado_em)
-           VALUES (?, ?, ?, ?, ?, ?)
+        """INSERT INTO jogadores (puuid, elo, pdl, vitorias, derrotas, atualizado_em, ordem)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(puuid) DO UPDATE SET elo=excluded.elo, pdl=excluded.pdl,
                vitorias=excluded.vitorias, derrotas=excluded.derrotas,
-               atualizado_em=excluded.atualizado_em""",
-        (puuid, elo, pdl, wins, losses, int(time.time())))
+               atualizado_em=excluded.atualizado_em, ordem=excluded.ordem""",
+        (puuid, elo, pdl, wins, losses, int(time.time()), ordem))
 
 
 def jungle_share_recent(conn, puuid: str, match_ids: list[str]) -> tuple[int, float]:
@@ -115,15 +121,15 @@ def count_matches(conn) -> int:
 
 
 def jungle_mains(conn, settings: dict) -> list[dict]:
-    """Junglers que passam no filtro: winrate na temporada, partidas e parte das partidas na jungle."""
+    """Junglers do perfil que passam no filtro: elo, winrate, partidas e parte das partidas na jungle."""
     rows = conn.execute(
-        """SELECT j.puuid, j.nick, j.elo, j.pdl, j.vitorias, j.derrotas,
+        """SELECT j.puuid, j.nick, j.elo, j.pdl, j.vitorias, j.derrotas, COALESCE(j.ordem, 8000 + j.pdl),
                   COUNT(p.match_id) AS jogos, SUM(p.rota = 'JUNGLE') AS jg
            FROM jogadores j JOIN participantes p ON p.puuid = j.puuid
            GROUP BY j.puuid""").fetchall()
     elos = allowed_elos(settings)
     mains = []
-    for puuid, nick, elo, pdl, w, l, jogos, jg in rows:
+    for puuid, nick, elo, pdl, w, l, ordem, jogos, jg in rows:
         if elo not in elos:
             continue
         total = (w or 0) + (l or 0)
@@ -134,8 +140,8 @@ def jungle_mains(conn, settings: dict) -> list[dict]:
         if wr < settings["winrate_minimo"] or jogos < settings["jogos_main_minimos"] \
                 or share < settings["jungle_minimo"]:
             continue
-        mains.append({"puuid": puuid, "nick": nick or "?", "elo": elo, "pdl": pdl,
+        mains.append({"puuid": puuid, "nick": nick or "?", "elo": elo, "pdl": pdl, "ordem": ordem,
                       "winrate": wr, "partidas_temporada": total, "jogos_coletados": jogos,
                       "jungle": share})
-    mains.sort(key=lambda m: -(m["pdl"] or 0))
+    mains.sort(key=lambda m: -(m["ordem"] or 0))
     return mains

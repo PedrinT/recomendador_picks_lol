@@ -194,10 +194,25 @@ class App(tk.Tk):
         from champions import load_champions
         self.champs = load_champions()
         self.icons = Icons(self.champs)
+        self.full_settings = config.load_settings()
+        self.perfil = self.full_settings["perfil"]
         self.model = None
         self.load_model(silent=True)
         self.ui_queue: queue.Queue = queue.Queue()
         self._icons_pending = False
+
+        # seletor do perfil de análise (vale para todas as abas)
+        pbar = ttk.Frame(self)
+        pbar.pack(fill="x", padx=12, pady=(10, 0))
+        ttk.Label(pbar, text="Análise:", style="Muted.TLabel").pack(side="left")
+        self.profile_names = {k: f"{v['nome']}  ({v['elos']})" for k, v in config.PROFILES.items()}
+        self.profile_var = tk.StringVar(value=self.profile_names[self.perfil])
+        pcb = ttk.Combobox(pbar, textvariable=self.profile_var, state="readonly", width=52,
+                           values=list(self.profile_names.values()))
+        pcb.pack(side="left", padx=(8, 0))
+        pcb.bind("<<ComboboxSelected>>", lambda e: self.change_profile())
+        self.profile_info = ttk.Label(pbar, text="", style="Muted.TLabel")
+        self.profile_info.pack(side="left", padx=(12, 0))
 
         # faixa de atualização (aparece só quando há versão nova)
         self.update_bar = ttk.Frame(self, style="Panel.TFrame")
@@ -228,6 +243,7 @@ class App(tk.Tk):
         self.after(100, self._run_ui_queue)
         self.after(1500, self.check_update)
         self.after(200, self.start_icon_download)
+        self.load_model(silent=True)   # preenche o resumo ao lado do seletor
 
     def call_in_ui(self, fn):
         """Agenda fn para rodar na thread da interface (seguro de chamar de qualquer thread)."""
@@ -327,13 +343,37 @@ class App(tk.Tk):
         from recommender import Recommender
         from stats import load_stats
         try:
-            self.model = Recommender(load_stats())
-            return True
+            self.model = Recommender(load_stats(self.perfil))
+            ok = True
         except FileNotFoundError:
             self.model = None
+            ok = False
             if not silent:
                 messagebox.showwarning("Sem estatísticas", "Colete partidas e calcule as estatísticas na aba Dados.")
-            return False
+        if hasattr(self, "profile_info"):
+            if self.model is None:
+                self.profile_info.config(text="sem estatísticas neste perfil ainda")
+            else:
+                i = self.model.info
+                self.profile_info.config(text=f"{i.get('lados_validos')} partidas de {i.get('junglers')} junglers")
+        return ok
+
+    def profile_settings(self) -> dict:
+        return config.profile_settings(self.full_settings, self.perfil)
+
+    def change_profile(self):
+        nome = self.profile_var.get()
+        perfil = next(k for k, v in self.profile_names.items() if v == nome)
+        if perfil == self.perfil:
+            return
+        self.perfil = perfil
+        self.full_settings["perfil"] = perfil
+        config.save_settings(self.full_settings)
+        self.load_model(silent=True)
+        self.live_tab.refresh(force=True)
+        self.champs_tab.fill()
+        self.pool_tab.refresh_model()
+        self.data_tab.load_profile()
 
     # ---------- atualização ----------
     def check_update(self):
@@ -589,7 +629,8 @@ class LiveTab(ttk.Frame):
         draft.lista = pool or None
         self.recs = self.app.model.recommend(draft, top=None if draft.lista else 15, nome=name)
         origem = "sua lista" if draft.lista else "todos os junglers"
-        self.title_lbl.config(text=f"Jungle: {origem}, da melhor pra pior escolha")
+        nome = config.PROFILES[self.app.perfil]["nome"]
+        self.title_lbl.config(text=f"Jungle · {nome}: {origem}, da melhor pra pior escolha")
 
         for i, r in enumerate(self.recs, 1):
             p = r.partes
@@ -916,7 +957,8 @@ class ChampsTab(ttk.Frame):
             self.summary.config(text="Sem estatísticas: colete partidas e calcule na aba Dados.")
             return
         i = m.info
-        self.summary.config(text=f"{i.get('lados_validos')} partidas de {i.get('junglers')} junglers · "
+        self.summary.config(text=f"{config.PROFILES[self.app.perfil]['nome']} · "
+                                 f"{i.get('lados_validos')} partidas de {i.get('junglers')} junglers · "
                                  f"patches {', '.join(i.get('patches') or [])}")
         term = _normalize(self.search.get())
         mine = None
@@ -1017,7 +1059,7 @@ class DataTab(ttk.Frame):
         self.app = app
         self.stop_flag = threading.Event()
         self.q: queue.Queue = queue.Queue()
-        self.settings = config.load_settings()
+        self.collecting_profile = None
 
         # resumo
         info = ttk.Frame(self, style="Panel.TFrame")
@@ -1041,16 +1083,21 @@ class DataTab(ttk.Frame):
         # ajustes do filtro
         head = ttk.Frame(self)
         head.pack(fill="x", padx=14, pady=(10, 2))
-        ttk.Label(head, text="Filtro dos junglers do BR:", style="Muted.TLabel").pack(side="left")
-        self.var_master = tk.BooleanVar(value=bool(self.settings.get("incluir_mestre")))
-        ttk.Checkbutton(head, text="Incluir Mestre (além de Desafiante e Grão-Mestre)",
-                        variable=self.var_master, command=self.save_settings).pack(side="left", padx=(12, 0))
+        self.filter_lbl = ttk.Label(head, text="", style="Muted.TLabel")
+        self.filter_lbl.pack(side="left")
+        # opções que só existem em um dos perfis
+        self.var_master = tk.BooleanVar(value=False)
+        self.chk_master = ttk.Checkbutton(head, text="Incluir Mestre (além de Desafiante e Grão-Mestre)",
+                                          variable=self.var_master, command=self.save_settings)
+        self.pages_frame = ttk.Frame(head)
+        self.var_pages = tk.StringVar(value="2")
+        self._spin(self.pages_frame, "Páginas por divisão (~205 jogadores cada)", self.var_pages, 1, 30, 1)
         adj = ttk.Frame(self)
         adj.pack(fill="x", padx=14, pady=(0, 4))
-        self.var_wr = tk.StringVar(value=f"{self.settings['winrate_minimo']*100:g}")
-        self.var_games = tk.StringVar(value=str(self.settings["partidas_minimas"]))
-        self.var_jg = tk.StringVar(value=f"{self.settings['jungle_minimo']*100:g}")
-        self.var_patches = tk.StringVar(value=self._patch_label(self.settings["patches"]))
+        self.var_wr = tk.StringVar()
+        self.var_games = tk.StringVar()
+        self.var_jg = tk.StringVar()
+        self.var_patches = tk.StringVar()
         self._spin(adj, "Winrate mín. (%)", self.var_wr, 45, 70, 1)
         self._spin(adj, "Partidas na temporada", self.var_games, 0, 1000, 10)
         self._spin(adj, "Jungle mín. (%)", self.var_jg, 50, 100, 5)
@@ -1100,8 +1147,35 @@ class DataTab(ttk.Frame):
         sb2.pack(side="right", fill="y")
         self.log_box.configure(yscrollcommand=sb2.set)
 
-        self.update_info()
+        self.load_profile()
         self.after(300, self._poll)
+
+    @property
+    def settings(self) -> dict:
+        """Ajustes do perfil ativo (com a chave "perfil")."""
+        return self.app.profile_settings()
+
+    def load_profile(self):
+        """Preenche os campos com os ajustes do perfil ativo."""
+        perfil = self.app.perfil
+        ps = self.settings
+        self._loading = True
+        self.var_wr.set(f"{ps['winrate_minimo']*100:g}")
+        self.var_games.set(str(ps["partidas_minimas"]))
+        self.var_jg.set(f"{ps['jungle_minimo']*100:g}")
+        self.var_patches.set(self._patch_label(ps["patches"]))
+        self.var_master.set(bool(ps.get("incluir_mestre")))
+        self.var_pages.set(str(ps.get("paginas_por_divisao", 2)))
+        self._loading = False
+        nome = config.PROFILES[perfil]["nome"]
+        self.filter_lbl.config(text=f"Filtro dos junglers do BR · {nome}:")
+        self.chk_master.pack_forget()
+        self.pages_frame.pack_forget()
+        if perfil == "alto":
+            self.chk_master.pack(side="left", padx=(12, 0))
+        else:
+            self.pages_frame.pack(side="left", padx=(12, 0))
+        self.update_info()
 
     @staticmethod
     def _patch_label(n):
@@ -1118,15 +1192,21 @@ class DataTab(ttk.Frame):
         sp.bind("<Return>", lambda e: self.save_settings())
 
     def save_settings(self):
+        if getattr(self, "_loading", False):
+            return
+        ps = self.app.full_settings[self.app.perfil]
         try:
-            self.settings["winrate_minimo"] = max(0.0, min(1.0, float(self.var_wr.get().replace(",", ".")) / 100))
-            self.settings["partidas_minimas"] = max(0, int(float(self.var_games.get())))
-            self.settings["jungle_minimo"] = max(0.0, min(1.0, float(self.var_jg.get().replace(",", ".")) / 100))
+            ps["winrate_minimo"] = max(0.0, min(1.0, float(self.var_wr.get().replace(",", ".")) / 100))
+            ps["partidas_minimas"] = max(0, int(float(self.var_games.get())))
+            ps["jungle_minimo"] = max(0.0, min(1.0, float(self.var_jg.get().replace(",", ".")) / 100))
+            if self.app.perfil == "medio":
+                ps["paginas_por_divisao"] = max(1, int(float(self.var_pages.get())))
         except ValueError:
             return
-        self.settings["patches"] = {"Último": 1, "Últimos 2": 2, "Últimos 3": 3}.get(self.var_patches.get(), 0)
-        self.settings["incluir_mestre"] = bool(self.var_master.get())
-        config.save_settings(self.settings)
+        ps["patches"] = {"Último": 1, "Últimos 2": 2, "Últimos 3": 3}.get(self.var_patches.get(), 0)
+        if self.app.perfil == "alto":
+            ps["incluir_mestre"] = bool(self.var_master.get())
+        config.save_settings(self.app.full_settings)
         self.update_info()
 
     def log(self, msg):
@@ -1165,7 +1245,8 @@ class DataTab(ttk.Frame):
             mains = jungle_mains(conn, self.settings)
         except Exception:
             n, mains = 0, []
-        self.info_db.config(text=f"Partidas coletadas: {n}   |   Junglers no filtro atual: {len(mains)}")
+        self.info_db.config(text=f"Partidas no banco (todos os perfis): {n}   |   "
+                                 f"Junglers deste perfil no filtro: {len(mains)}")
         m = self.app.model
         if m is not None:
             i = m.info
@@ -1193,8 +1274,9 @@ class DataTab(ttk.Frame):
         self.save_settings()
         self.stop_flag.clear()
         self.set_busy(True, collecting=True)
-        self.log("Iniciando coleta...")
         settings = dict(self.settings)
+        self.collecting_profile = settings["perfil"]
+        self.log(f"Iniciando coleta ({config.PROFILES[settings['perfil']]['nome']})...")
 
         def run():
             try:
@@ -1239,8 +1321,8 @@ class DataTab(ttk.Frame):
     def calc_stats(self):
         self.save_settings()
         self.set_busy(True)
-        self.log("Calculando estatísticas...")
         settings = dict(self.settings)
+        self.log(f"Calculando estatísticas ({config.PROFILES[settings['perfil']]['nome']})...")
 
         def run():
             try:

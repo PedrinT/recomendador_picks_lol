@@ -79,6 +79,12 @@ class RiotClient:
         data = self._get(url)
         return data.get("entries", []) if data else []
 
+    def league_division(self, tier: str, division: str, page: int = 1,
+                        queue: str = "RANKED_SOLO_5x5") -> list[dict]:
+        """Jogadores de uma divisão (ex.: DIAMOND, II), uma página (~205) por chamada."""
+        url = f"https://{self.platform}.api.riotgames.com/lol/league/v4/entries/{queue}/{tier.upper()}/{division}"
+        return self._get(url, {"page": page}) or []
+
     def puuid_from_summoner_id(self, summoner_id: str) -> str | None:
         url = f"https://{self.platform}.api.riotgames.com/lol/summoner/v4/summoners/{summoner_id}"
         data = self._get(url)

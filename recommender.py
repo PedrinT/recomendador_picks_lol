@@ -7,7 +7,7 @@ nota = (winrate do campeão na jungle - 50%)
 
 Cada "vantagem" é o winrate suavizado do campeão naquela situação menos o
 winrate base dele. Somando 50% à nota, temos um winrate estimado.
-Os dados vêm só de junglers mains GM+ que passam no filtro de winrate.
+Os dados vêm só de junglers mains do perfil (elo alto ou médio) que passam no filtro.
 """
 import math
 from dataclasses import dataclass, field
@@ -44,7 +44,7 @@ class Recomendacao:
 class Recommender:
     def __init__(self, stats: dict, cfg=config):
         self.cfg = cfg
-        self.info = {k: stats.get(k) for k in ("partidas", "lados_validos", "junglers", "patches")}
+        self.info = {k: stats.get(k) for k in ("perfil", "partidas", "lados_validos", "junglers", "patches")}
         self.papeis = {}
         for k, g in stats["papeis"].items():
             c, pos = k.split("|")
