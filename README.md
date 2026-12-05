@@ -30,6 +30,9 @@ Dê dois cliques em **`Abrir recomendador.bat`** (ou rode `python app.py`).
 
 - **Ao vivo**: com o LoL aberto, mostra durante a seleção de campeões os junglers
   da melhor pra pior escolha, com destaque para o melhor e o porquê de cada nota.
+- **Campeões**: winrate, partidas, vitórias e presença de cada jungler (clique no
+  título da coluna para ordenar). Ao selecionar um campeão, mostra os melhores e
+  piores confrontos contra o jungler inimigo e as melhores duplas com mid e suporte.
 - **Minha lista**: clique nas fotos para montar sua lista de junglers. Dá pra
   filtrar por classe, buscar pelo nome e mostrar só os campeões jogados na jungle.
   Com a lista vazia, o app considera todos os junglers.

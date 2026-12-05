@@ -211,9 +211,11 @@ class App(tk.Tk):
         nb.pack(fill="both", expand=True, padx=10, pady=10)
         self.notebook = nb
         self.live_tab = LiveTab(nb, self)
+        self.champs_tab = ChampsTab(nb, self)
         self.pool_tab = PoolTab(nb, self)
         self.data_tab = DataTab(nb, self)
         nb.add(self.live_tab, text="  Ao vivo  ")
+        nb.add(self.champs_tab, text="  Campeões  ")
         nb.add(self.pool_tab, text="  Minha lista  ")
         nb.add(self.data_tab, text="  Dados  ")
 
@@ -268,6 +270,7 @@ class App(tk.Tk):
     def _flush_icons(self):
         self._icons_pending = False
         self.live_tab.refresh_icons()
+        self.champs_tab.refresh_icons()
 
     def _style(self):
         s = ttk.Style(self)
@@ -710,6 +713,8 @@ class PoolTab(ttk.Frame):
         self.apply_filter(reset_scroll=False)
         self.fill_mine()
         self.app.live_tab.refresh(force=True)
+        if self.app.champs_tab.only_mine.get():
+            self.app.champs_tab.fill()
 
     # ---------- ações ----------
     def select_class(self, key, apply=True):
@@ -794,6 +799,215 @@ class PoolTab(ttk.Frame):
         if self.app.model is not None and not self.common_var.get():
             self.common_var.set(True)
         self.apply_filter()
+
+
+# ======================================================================
+class ChampsTab(ttk.Frame):
+    """Winrate e números de cada jungler, com os melhores e piores confrontos."""
+
+    COLS = [  # (id, título, largura)
+        ("wr", "Winrate", 80),
+        ("jogos", "Partidas", 80),
+        ("vit", "Vitórias", 80),
+        ("pres", "Presença", 80),
+        ("conf", "Amostra", 80),
+    ]
+    MIN_PAIR = 5   # partidas mínimas para um confronto aparecer nos detalhes
+
+    def __init__(self, parent, app: App):
+        super().__init__(parent)
+        self.app = app
+        self.sort_col, self.sort_desc = "wr", True
+        self.rows: list[dict] = []
+        self.selected = None
+
+        top = ttk.Frame(self)
+        top.pack(fill="x", padx=14, pady=(12, 6))
+        ttk.Label(top, text="Buscar:", style="Muted.TLabel").pack(side="left")
+        self.search = tk.StringVar()
+        self.search.trace_add("write", lambda *a: self.fill())
+        ttk.Entry(top, textvariable=self.search, width=20).pack(side="left", padx=(6, 16))
+        self.only_mine = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="Só minha lista", variable=self.only_mine,
+                        command=self.fill).pack(side="left")
+        self.summary = ttk.Label(top, text="", style="Muted.TLabel")
+        self.summary.pack(side="right")
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        body.columnconfigure(0, weight=3)
+        body.columnconfigure(1, weight=2, minsize=330)
+        body.rowconfigure(0, weight=1)
+
+        # tabela
+        tf = ttk.Frame(body)
+        tf.grid(row=0, column=0, sticky="nsew")
+        self.tree = ttk.Treeview(tf, columns=[c for c, _, _ in self.COLS], show="tree headings",
+                                 selectmode="browse")
+        self.tree.heading("#0", text="Campeão", anchor="w", command=lambda: self.sort_by("nome"))
+        self.tree.column("#0", width=170, anchor="w", stretch=True)
+        for cid, title, w in self.COLS:
+            self.tree.heading(cid, text=title, anchor="center", command=lambda c=cid: self.sort_by(c))
+            self.tree.column(cid, width=w, anchor="center", stretch=False)
+        self.tree.tag_configure("good", foreground=GOOD)
+        self.tree.tag_configure("bad", foreground=BAD)
+        self.tree.tag_configure("few", foreground=MUTED)
+        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        sb.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.bind("<<TreeviewSelect>>", self.on_select)
+
+        # detalhes
+        scroller = ScrollGrid(body, tile_width=10_000, bg=PANEL)   # painel rolável
+        scroller.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+        scroller.canvas.configure(width=300)
+        det = scroller.inner
+        head = tk.Frame(det, bg=PANEL)
+        head.pack(fill="x", padx=14, pady=(14, 6))
+        self.d_img = tk.Label(head, image=app.icons.placeholder(ICON_BIG), bg=PANEL, bd=0)
+        self.d_img.pack(side="left")
+        txt = tk.Frame(head, bg=PANEL)
+        txt.pack(side="left", padx=10)
+        self.d_name = ttk.Label(txt, text="Selecione um campeão", style="PanelTitle.TLabel")
+        self.d_name.pack(anchor="w")
+        self.d_wr = ttk.Label(txt, text="", style="Big.TLabel")
+        self.d_wr.pack(anchor="w")
+        self.d_info = ttk.Label(det, text="", style="PanelMuted.TLabel", wraplength=300, justify="left")
+        self.d_info.pack(anchor="w", padx=14)
+        self.d_best = self._section(det, "Melhores contra (jungler inimigo)")
+        self.d_worst = self._section(det, "Piores contra (jungler inimigo)")
+        self.d_syn = self._section(det, "Melhores parceiros (mid e suporte)")
+
+        self.fill()
+
+    def _section(self, parent, title):
+        tk.Label(parent, text=title.upper(), bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=14, pady=(14, 4))
+        frame = tk.Frame(parent, bg=PANEL)
+        frame.pack(fill="x", padx=14)
+        return frame
+
+    # ---------- dados ----------
+    def build_rows(self):
+        m = self.app.model
+        self.rows = []
+        if m is None:
+            return
+        for c, (g, w) in m.base.items():
+            if g == 0:
+                continue
+            self.rows.append({"cid": c, "nome": self.app.champs.name(c), "wr": w / g, "jogos": g,
+                              "vit": w, "pres": m.jungle_share(c)})
+
+    def sort_by(self, col):
+        if self.sort_col == col:
+            self.sort_desc = not self.sort_desc
+        else:
+            self.sort_col, self.sort_desc = col, col != "nome"
+        self.fill()
+
+    def fill(self):
+        from champions import _normalize
+        self.build_rows()
+        m = self.app.model
+        self.tree.delete(*self.tree.get_children())
+        if m is None:
+            self.summary.config(text="Sem estatísticas: colete partidas e calcule na aba Dados.")
+            return
+        i = m.info
+        self.summary.config(text=f"{i.get('lados_validos')} partidas de {i.get('junglers')} junglers · "
+                                 f"patches {', '.join(i.get('patches') or [])}")
+        term = _normalize(self.search.get())
+        mine = None
+        if self.only_mine.get():
+            from my_pool import load_pool_ids
+            mine = set(load_pool_ids(self.app.champs)[0])
+        rows = [r for r in self.rows
+                if (not term or term in _normalize(r["nome"])) and (mine is None or r["cid"] in mine)]
+        key = (lambda r: r["nome"].lower()) if self.sort_col == "nome" else (lambda r: r[self.sort_col])
+        rows.sort(key=key, reverse=self.sort_desc)
+        # amostras pequenas sempre por último quando ordenar por winrate
+        if self.sort_col == "wr":
+            rows.sort(key=lambda r: r["jogos"] < config.MIN_GAMES)
+
+        for r in rows:
+            few = r["jogos"] < config.MIN_GAMES
+            tag = "few" if few else ("good" if r["wr"] >= 0.52 else "bad" if r["wr"] <= 0.48 else "")
+            amostra = "pequena" if few else ("boa" if r["jogos"] >= 100 else "média")
+            self.tree.insert("", "end", iid=str(r["cid"]), tags=(tag,), text="  " + r["nome"],
+                             image=self.app.icons.get(r["cid"], ICON_SMALL),
+                             values=(f"{r['wr']*100:.1f}%", r["jogos"], r["vit"],
+                                     f"{r['pres']*100:.1f}%", amostra))
+        for cid, title, _ in self.COLS:
+            arrow = (" ▼" if self.sort_desc else " ▲") if cid == self.sort_col else ""
+            self.tree.heading(cid, text=title + arrow)
+        self.tree.heading("#0", text="Campeão" + ((" ▼" if self.sort_desc else " ▲")
+                                                  if self.sort_col == "nome" else ""))
+        if self.selected is not None and self.tree.exists(str(self.selected)):
+            self.tree.selection_set(str(self.selected))
+        elif rows:
+            self.tree.selection_set(str(rows[0]["cid"]))
+
+    # ---------- detalhes ----------
+    def on_select(self, _event=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        self.selected = int(sel[0])
+        self.show_details(self.selected)
+
+    def _pairs(self, table, c, positions):
+        """Confrontos/sinergias do campeão com amostra mínima: (outro, winrate, jogos)."""
+        out = []
+        for (a, other, pos), (g, w) in table.items():
+            if a == c and pos in positions and g >= self.MIN_PAIR:
+                out.append((other, w / g, g, pos))
+        return out
+
+    def _fill_list(self, frame, items, empty):
+        for wdg in frame.winfo_children():
+            wdg.destroy()
+        if not items:
+            tk.Label(frame, text=empty, bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+            return
+        name = self.app.champs.name
+        for other, wr, g, pos in items:
+            row = tk.Frame(frame, bg=PANEL)
+            row.pack(fill="x", pady=1)
+            tk.Label(row, image=self.app.icons.get(other, ICON_SMALL), bg=PANEL, bd=0).pack(side="left")
+            label = name(other) + (f" ({POSITION_NAMES[pos]})" if pos != "JUNGLE" else "")
+            tk.Label(row, text=label, bg=PANEL, fg=FG, font=("Segoe UI", 9)).pack(side="left", padx=6)
+            color = GOOD if wr >= 0.52 else BAD if wr <= 0.48 else FG
+            tk.Label(row, text=f"{g} jogos", bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(side="right")
+            tk.Label(row, text=f"{wr*100:.0f}%", bg=PANEL, fg=color,
+                     font=("Segoe UI", 9, "bold")).pack(side="right", padx=8)
+
+    def show_details(self, c):
+        m = self.app.model
+        if m is None:
+            return
+        g, w = m.base.get(c, (0, 0))
+        self.d_img.configure(image=self.app.icons.get(c, ICON_BIG))
+        self.d_name.configure(text=self.app.champs.name(c))
+        self.d_wr.configure(text=f"{w / g * 100:.1f}%" if g else "-")
+        classes = ", ".join(self.app.champs.classes(c)) or "-"
+        self.d_info.configure(text=f"{g} partidas · {w} vitórias · presença {m.jungle_share(c)*100:.1f}% "
+                                   f"dos jogos de jungle\nClasse: {classes}")
+        vs = self._pairs(m.contra, c, {"JUNGLE"})
+        self._fill_list(self.d_best, sorted(vs, key=lambda x: -x[1])[:5],
+                        f"Ainda sem confrontos com {self.MIN_PAIR}+ partidas.")
+        self._fill_list(self.d_worst, sorted(vs, key=lambda x: x[1])[:5],
+                        f"Ainda sem confrontos com {self.MIN_PAIR}+ partidas.")
+        syn = self._pairs(m.com, c, {"MIDDLE", "UTILITY"})
+        self._fill_list(self.d_syn, sorted(syn, key=lambda x: -x[1])[:5],
+                        f"Ainda sem duplas com {self.MIN_PAIR}+ partidas.")
+
+    def refresh_icons(self):
+        for iid in self.tree.get_children():
+            self.tree.item(iid, image=self.app.icons.get(int(iid), ICON_SMALL))
+        if self.selected is not None:
+            self.show_details(self.selected)
 
 
 # ======================================================================
@@ -934,6 +1148,7 @@ class DataTab(ttk.Frame):
                         self.app.load_model(silent=True)
                         self.app.live_tab.refresh(force=True)
                         self.app.pool_tab.refresh_model()
+                        self.app.champs_tab.fill()
                         self.update_info()
                 elif kind == "error":
                     self.set_busy(False)
