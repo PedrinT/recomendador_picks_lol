@@ -397,6 +397,10 @@ class LiveTab(ttk.Frame):
         self.todos_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="Ignorar minha lista", variable=self.todos_var,
                         command=lambda: self.refresh(force=True)).pack(side="right")
+        # selo de conexão com o cliente
+        self.badge = tk.Label(top, text="", font=("Segoe UI", 9, "bold"), padx=10, pady=3)
+        self.badge.pack(side="right", padx=(0, 14))
+        self.set_badge("fechado")
 
         self.warn = ttk.Label(self, text="", style="Muted.TLabel", foreground=BAD)
         self.warn.pack(anchor="w", padx=14)
@@ -459,6 +463,19 @@ class LiveTab(ttk.Frame):
                                             self.unavail.configure(wraplength=max(300, e.width - 40))))
         self.start()
 
+    BADGES = {
+        "fechado": ("●  LoL fechado", BAD),
+        "conectado": ("●  LoL aberto", GOOD),
+        "selecao": ("●  Seleção de campeões", ACCENT),
+    }
+
+    def set_badge(self, state):
+        if getattr(self, "_badge_state", None) == state:
+            return
+        self._badge_state = state
+        text, color = self.BADGES[state]
+        self.badge.configure(text=text, fg=color, bg=PANEL)
+
     def _draft_row(self, parent, label):
         row = tk.Frame(parent, bg=PANEL)
         row.pack(fill="x", padx=12, pady=4)
@@ -504,6 +521,7 @@ class LiveTab(ttk.Frame):
                 kind, data = self.q.get_nowait()
                 if kind == "status":
                     self.status.config(text=data)
+                    self.set_badge("fechado")
                     self.last_key = None
                 else:
                     self._handle_session(data)
@@ -516,10 +534,12 @@ class LiveTab(ttk.Frame):
         from lcu import parse_session
         if not session:
             self.status.config(text="Conectado. Fora da seleção de campeões.")
+            self.set_badge("conectado")
             self.warn.config(text="")
             return
         draft, _my_champ = parse_session(session)
         self.status.config(text="Seleção de campeões em andamento")
+        self.set_badge("selecao")
         if draft.minha_rota and draft.minha_rota != "JUNGLE":
             self.warn.config(text=f"Atenção: nesta partida sua rota é "
                                   f"{POSITION_NAMES[draft.minha_rota]}. As sugestões continuam sendo de jungle.")
