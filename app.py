@@ -762,7 +762,11 @@ class PoolTab(ttk.Frame):
         champs, model = self.app.champs, self.app.model
         term = _normalize(self.search.get())
         common = self.common_var.get() and model is not None
-        self.common_chk.configure(state="normal" if model is not None else "disabled")
+        if model is not None:
+            self.common_chk.configure(state="normal", text="Só os jogados nesta rota")
+        else:
+            self.common_chk.configure(state="disabled",
+                                      text="Só os jogados nesta rota (colete partidas e calcule as estatísticas na aba Dados)")
         mine = set(self.pool_ids())
 
         visible = []
