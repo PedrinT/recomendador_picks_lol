@@ -113,6 +113,11 @@ W_ENEMY = {"JUNGLE": 1.0, "MIDDLE": 0.45, "TOP": 0.35, "BOTTOM": 0.3, "UTILITY":
 # peso da sinergia com cada aliado (mid e suporte são os parceiros de jogada)
 W_ALLY = {"MIDDLE": 0.6, "UTILITY": 0.6, "TOP": 0.35, "BOTTOM": 0.35}
 
+# nota blind: quão seguro é escolher o campeão antes de ver o jungler inimigo
+BLIND_COUNTER_CHANCE = 0.30   # chance de o inimigo pegar o melhor counter
+BLIND_MIN_PRESENCE = 0.02     # junglers inimigos considerados "populares" (2% dos jogos)
+BLIND_MIN_PAIR = 20           # partidas mínimas no confronto para ele contar como counter
+
 # um campeão só é sugerido (sem lista) se for jogado de verdade na jungle
 MIN_GAMES = 15
 MIN_PICK_SHARE = 0.003

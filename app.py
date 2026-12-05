@@ -630,7 +630,10 @@ class LiveTab(ttk.Frame):
         self.recs = self.app.model.recommend(draft, top=None if draft.lista else 15, nome=name)
         origem = "sua lista" if draft.lista else "todos os junglers"
         nome = config.PROFILES[self.app.perfil]["nome"]
-        self.title_lbl.config(text=f"Jungle · {nome}: {origem}, da melhor pra pior escolha")
+        blind = bool(self.recs) and self.recs[0].blind
+        extra = " · jungler inimigo ainda não escolhido: usando a nota blind" if blind else ""
+        self.title_lbl.config(text=f"Jungle · {nome}: {origem}, da melhor pra pior escolha{extra}")
+        self.tree.heading("base", text="Blind" if blind else "Base")
 
         for i, r in enumerate(self.recs, 1):
             p = r.partes
@@ -847,11 +850,12 @@ class ChampsTab(ttk.Frame):
     """Winrate e números de cada jungler, com os melhores e piores confrontos."""
 
     COLS = [  # (id, título, largura)
-        ("wr", "Winrate", 80),
-        ("jogos", "Partidas", 80),
-        ("vit", "Vitórias", 80),
-        ("pres", "Presença", 80),
-        ("conf", "Amostra", 80),
+        ("wr", "Winrate", 76),
+        ("blind", "Blind", 70),
+        ("jogos", "Partidas", 74),
+        ("vit", "Vitórias", 72),
+        ("pres", "Presença", 74),
+        ("conf", "Amostra", 72),
     ]
     MIN_PAIR = 5   # partidas mínimas para um confronto aparecer nos detalhes
 
@@ -914,11 +918,12 @@ class ChampsTab(ttk.Frame):
         self.d_name.pack(anchor="w")
         self.d_wr = ttk.Label(txt, text="", style="Big.TLabel")
         self.d_wr.pack(anchor="w")
-        self.d_info = ttk.Label(det, text="", style="PanelMuted.TLabel", wraplength=300, justify="left")
+        self.d_info = ttk.Label(det, text="", style="PanelMuted.TLabel", wraplength=260, justify="left")
         self.d_info.pack(anchor="w", padx=14)
         self.d_best = self._section(det, "Melhores contra (jungler inimigo)")
         self.d_worst = self._section(det, "Piores contra (jungler inimigo)")
         self.d_syn = self._section(det, "Melhores parceiros (mid e suporte)")
+        self.d_blind = self._section(det, "Blind: counters populares que mais pesam")
 
         self.fill()
 
@@ -939,7 +944,7 @@ class ChampsTab(ttk.Frame):
             if g == 0:
                 continue
             self.rows.append({"cid": c, "nome": self.app.champs.name(c), "wr": w / g, "jogos": g,
-                              "vit": w, "pres": m.jungle_share(c)})
+                              "vit": w, "pres": m.jungle_share(c), "blind": m.blind(c).nota})
 
     def sort_by(self, col):
         if self.sort_col == col:
@@ -970,7 +975,7 @@ class ChampsTab(ttk.Frame):
         key = (lambda r: r["nome"].lower()) if self.sort_col == "nome" else (lambda r: r[self.sort_col])
         rows.sort(key=key, reverse=self.sort_desc)
         # amostras pequenas sempre por último quando ordenar por winrate
-        if self.sort_col == "wr":
+        if self.sort_col in ("wr", "blind"):
             rows.sort(key=lambda r: r["jogos"] < config.MIN_GAMES)
 
         for r in rows:
@@ -979,7 +984,7 @@ class ChampsTab(ttk.Frame):
             amostra = "pequena" if few else ("boa" if r["jogos"] >= 100 else "média")
             self.tree.insert("", "end", iid=str(r["cid"]), tags=(tag,), text="  " + r["nome"],
                              image=self.app.icons.get(r["cid"], ICON_SMALL),
-                             values=(f"{r['wr']*100:.1f}%", r["jogos"], r["vit"],
+                             values=(f"{r['wr']*100:.1f}%", f"{r['blind']*100:.1f}%", r["jogos"], r["vit"],
                                      f"{r['pres']*100:.1f}%", amostra))
         for cid, title, _ in self.COLS:
             arrow = (" ▼" if self.sort_desc else " ▲") if cid == self.sort_col else ""
@@ -1034,7 +1039,7 @@ class ChampsTab(ttk.Frame):
         self.d_name.configure(text=self.app.champs.name(c))
         self.d_wr.configure(text=f"{w / g * 100:.1f}%" if g else "-")
         classes = ", ".join(self.app.champs.classes(c)) or "-"
-        self.d_info.configure(text=f"{g} partidas · {w} vitórias · presença {m.jungle_share(c)*100:.1f}% "
+        self.d_info.configure(text=f"{g} partidas · {w} vitórias\nPresença: {m.jungle_share(c)*100:.1f}% "
                                    f"dos jogos de jungle\nClasse: {classes}")
         vs = self._pairs(m.contra, c, {"JUNGLE"})
         self._fill_list(self.d_best, sorted(vs, key=lambda x: -x[1])[:5],
@@ -1044,6 +1049,11 @@ class ChampsTab(ttk.Frame):
         syn = self._pairs(m.com, c, {"MIDDLE", "UTILITY"})
         self._fill_list(self.d_syn, sorted(syn, key=lambda x: -x[1])[:5],
                         f"Ainda sem duplas com {self.MIN_PAIR}+ partidas.")
+        b = m.blind(c)
+        self._fill_list(self.d_blind, [(e, wr, g, "JUNGLE") for e, wr, g in b.counters[:3]],
+                        "Sem junglers populares suficientes ainda.")
+        self.d_info.configure(text=self.d_info.cget("text") +
+                              f"\nBlind: {b.nota*100:.1f}%\nContra o jungler médio: {b.media*100:.1f}%")
 
     def refresh_icons(self):
         for iid in self.tree.get_children():

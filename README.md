@@ -96,6 +96,23 @@ nota = (winrate do campeão na jungle − 50%)
 
 A coluna "WR est." é 50% + a nota. Os pesos ficam em `config.py`.
 
+## Nota blind (escolher antes do jungler inimigo)
+
+Mede quão seguro é escolher o campeão sem saber o jungler inimigo, supondo que o
+inimigo pega o melhor counter em 30% das vezes:
+
+```
+nota blind = 70% × winrate contra o jungler inimigo "médio" (ponderado pela popularidade)
+           + 30% × winrate contra o pior counter popular
+```
+
+- Só junglers com pelo menos 2% de presença contam como inimigos possíveis.
+- Um confronto só conta como counter com pelo menos 20 partidas (com menos, o "pior
+  confronto" entre tantos adversários costuma ser só azar).
+- Na aba **Campeões** aparece a coluna **Blind** e os counters que mais pesam.
+- No **Ao vivo**, enquanto o jungler inimigo não foi escolhido, as sugestões usam a
+  nota blind no lugar do winrate base.
+
 ## Atualizações
 
 Quando sai versão nova, aparece uma faixa no topo do app com **Atualizar agora**

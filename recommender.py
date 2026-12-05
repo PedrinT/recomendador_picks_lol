@@ -7,6 +7,11 @@ nota = (winrate do campeão na jungle - 50%)
 
 Cada "vantagem" é o winrate suavizado do campeão naquela situação menos o
 winrate base dele. Somando 50% à nota, temos um winrate estimado.
+
+Nota blind (quando o jungler inimigo ainda não foi escolhido):
+    70% x winrate contra o jungler inimigo "médio" (ponderado pela popularidade)
+  + 30% x winrate contra o melhor counter popular
+Ela substitui o winrate base enquanto não há jungler inimigo no draft.
 Os dados vêm só de junglers mains do perfil (elo alto ou médio) que passam no filtro.
 """
 import math
@@ -29,12 +34,20 @@ class Draft:
 
 
 @dataclass
+class Blind:
+    nota: float                      # winrate estimado escolhendo às cegas
+    media: float                     # winrate contra o jungler inimigo "médio"
+    counters: list[tuple[int, float, int]]  # (inimigo, winrate contra ele, jogos), do pior pro melhor
+
+
+@dataclass
 class Recomendacao:
     campeao: int
     nota: float
     partes: dict[str, float]
     jogos: int
     detalhes: list[str]
+    blind: bool = False              # True quando a nota usou o modo blind
 
     @property
     def winrate_estimado(self) -> float:
@@ -56,6 +69,7 @@ class Recommender:
         self.contra = {self._k3(k): tuple(v) for k, v in stats["contra"].items()}
         self.com = {self._k3(k): tuple(v) for k, v in stats["com"].items()}
         self.jungle_total = sum(g for g, _ in self.base.values())
+        self._blind_cache: dict[int, Blind] = {}
 
     @staticmethod
     def _k3(key: str):
@@ -86,6 +100,34 @@ class Recommender:
         g, w = table.get((c, other, pos), (0, 0))
         smoothed = (w + self.cfg.K_PAIR * prior) / (g + self.cfg.K_PAIR)
         return smoothed - prior, g
+
+    # ---------- nota blind ----------
+    def popular_junglers(self) -> list[int]:
+        return [c for c in self.base if self.jungle_share(c) >= self.cfg.BLIND_MIN_PRESENCE]
+
+    def blind(self, c) -> Blind:
+        """Quão seguro é escolher c antes de ver o jungler inimigo."""
+        if c in self._blind_cache:
+            return self._blind_cache[c]
+        wr_c = self.base_wr(c)
+        enemies = [e for e in self.popular_junglers() if e != c]
+        if not enemies:
+            res = Blind(wr_c, wr_c, [])
+        else:
+            vs = []
+            for e in enemies:
+                d, g = self._delta(self.contra, c, e, ROTA)
+                vs.append((e, wr_c + d, g, self.jungle_share(e)))
+            total = sum(share for *_, share in vs)
+            media = sum(wr * share for _, wr, _, share in vs) / total
+            # só confrontos com amostra suficiente contam como counter: com poucos jogos,
+            # o "pior" entre muitos adversários é quase sempre azar, não counter de verdade
+            confiaveis = sorted((x for x in vs if x[2] >= self.cfg.BLIND_MIN_PAIR), key=lambda x: x[1])
+            pior = min(confiaveis[0][1], media) if confiaveis else media
+            p = self.cfg.BLIND_COUNTER_CHANCE
+            res = Blind((1 - p) * media + p * pior, media, [(e, wr, g) for e, wr, g, _ in confiaveis])
+        self._blind_cache[c] = res
+        return res
 
     # ---------- rotas ----------
     def infer_roles(self, champs: list[int], positions: list[str]) -> dict[int, str]:
@@ -123,12 +165,20 @@ class Recommender:
         unknown = [c for c, p in draft.aliados if p not in POSITIONS or p == ROTA]
         ally_roles.update(self.infer_roles(unknown, free))
         enemy_roles = self.infer_roles(list(draft.inimigos), POSITIONS)
+        modo_blind = ROTA not in enemy_roles.values()   # jungler inimigo ainda não escolhido
 
         results = []
         for c in self.candidates(draft):
-            base = self.base_wr(c) - 0.5
-            vs_jg = enemies = allies = 0.0
             det = []
+            if modo_blind:
+                b = self.blind(c)
+                base = b.nota - 0.5
+                if b.counters:
+                    e, wr, g = b.counters[0]
+                    det.append(f"blind: pior counter popular {nome(e)} ({wr*100:.0f}%)")
+            else:
+                base = self.base_wr(c) - 0.5
+            vs_jg = enemies = allies = 0.0
             for e, epos in enemy_roles.items():
                 d, g = self._delta(self.contra, c, e, epos)
                 w = self.cfg.W_ENEMY.get(epos, 0.3)
@@ -145,7 +195,7 @@ class Recommender:
                 if abs(d) >= 0.01:
                     det.append(f"com {nome(a)} {d*100:+.1f}pp")
             parts = {"base": base, "jungler": vs_jg, "inimigos": enemies, "aliados": allies}
-            results.append(Recomendacao(c, sum(parts.values()), parts, self.games(c), det))
+            results.append(Recomendacao(c, sum(parts.values()), parts, self.games(c), det, modo_blind))
 
         results.sort(key=lambda r: r.nota, reverse=True)
         return results if top is None else results[:top]
