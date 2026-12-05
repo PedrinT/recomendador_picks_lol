@@ -29,12 +29,32 @@ def local_version() -> str | None:
 
 
 def remote_version() -> tuple[str, str]:
-    """Devolve (sha do último commit, mensagem do commit)."""
-    r = requests.get(f"https://api.github.com/repos/{REPO}/commits/{BRANCH}",
-                     headers={"Accept": "application/vnd.github+json"}, timeout=15)
+    """Devolve (sha do último commit, descrição).
+
+    Usa o mesmo endereço que o git usa para clonar, que não tem o limite de
+    60 consultas por hora da API do GitHub. A descrição do commit vem da API
+    só se ela estiver disponível; se não, usa um texto genérico.
+    """
+    r = requests.get(f"https://github.com/{REPO}.git/info/refs",
+                     params={"service": "git-upload-pack"}, timeout=15)
     r.raise_for_status()
-    data = r.json()
-    return data["sha"], data["commit"]["message"].split("\n")[0]
+    sha = None
+    for line in r.text.splitlines():
+        if line.rstrip().endswith(f"refs/heads/{BRANCH}"):
+            sha = line.split()[0][-40:]
+            break
+    if not sha:
+        raise RuntimeError("não encontrei a versão mais recente no GitHub")
+
+    msg = "melhorias no app"
+    try:
+        api = requests.get(f"https://api.github.com/repos/{REPO}/commits/{sha}",
+                           headers={"Accept": "application/vnd.github+json"}, timeout=8)
+        if api.status_code == 200:
+            msg = api.json()["commit"]["message"].split("\n")[0]
+    except (requests.RequestException, ValueError, KeyError):
+        pass
+    return sha, msg
 
 
 def check() -> tuple[bool, str, str]:
