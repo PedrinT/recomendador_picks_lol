@@ -1,26 +1,39 @@
-"""Armazenamento das partidas em SQLite."""
+"""Armazenamento em SQLite: partidas, participantes e jogadores (candidatos a jungler)."""
 import sqlite3
 import time
 
-from config import DATA_DIR, DB_PATH, POSITIONS
+from config import DATA_DIR, DB_PATH, MIN_DURATION, POSITIONS, SMITE_ID
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS partidas (
     match_id   TEXT PRIMARY KEY,
     patch      TEXT NOT NULL,
-    criada_em  INTEGER NOT NULL
+    criada_em  INTEGER NOT NULL,
+    duracao    INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS participantes (
     match_id  TEXT NOT NULL,
     time      INTEGER NOT NULL,
     campeao   INTEGER NOT NULL,
     rota      TEXT NOT NULL,
-    vitoria   INTEGER NOT NULL
+    vitoria   INTEGER NOT NULL,
+    puuid     TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_participantes_match ON participantes(match_id);
-CREATE TABLE IF NOT EXISTS jogadores_vistos (
-    puuid     TEXT PRIMARY KEY,
-    visto_em  INTEGER NOT NULL
+CREATE INDEX IF NOT EXISTS idx_part_match ON participantes(match_id);
+CREATE INDEX IF NOT EXISTS idx_part_puuid ON participantes(puuid);
+
+-- jogadores GM+ do BR (vindos da lista de liga) e o que já sabemos deles
+CREATE TABLE IF NOT EXISTS jogadores (
+    puuid          TEXT PRIMARY KEY,
+    nick           TEXT,
+    elo            TEXT,
+    pdl            INTEGER,
+    vitorias       INTEGER,
+    derrotas       INTEGER,
+    atualizado_em  INTEGER,
+    triagem_em     INTEGER,      -- quando a função foi conferida
+    triagem_jungle REAL,         -- parte das partidas recentes na jungle
+    coletado_em    INTEGER       -- última vez que baixamos as partidas dele
 );
 """
 
@@ -36,43 +49,90 @@ def has_match(conn, match_id: str) -> bool:
     return conn.execute("SELECT 1 FROM partidas WHERE match_id = ?", (match_id,)).fetchone() is not None
 
 
-def save_match(conn, match: dict) -> bool:
-    """Salva uma partida da match-v5. Ignora remakes e partidas com rotas incompletas."""
-    meta, info = match.get("metadata", {}), match.get("info", {})
-    match_id = meta.get("matchId")
+def validate_match(match: dict) -> tuple[bool, str]:
+    """Confere se a partida serve para os dados. Devolve (ok, motivo)."""
+    info = match.get("info", {})
     participants = info.get("participants", [])
-    if not match_id or len(participants) != 10:
-        return False
-    if info.get("gameDuration", 0) < 300:  # remake
-        return False
-
-    rows = []
-    for p in participants:
-        pos = p.get("teamPosition") or ""
-        if pos not in POSITIONS:
-            return False
-        rows.append((match_id, p["teamId"], p["championId"], pos, 1 if p["win"] else 0))
-
-    # cada time precisa ter exatamente uma pessoa por rota
+    if len(participants) != 10:
+        return False, "partida incompleta"
+    if info.get("gameDuration", 0) < MIN_DURATION:
+        return False, "menos de 15 minutos"
     for team in (100, 200):
-        if sorted(r[3] for r in rows if r[1] == team) != sorted(POSITIONS):
-            return False
+        ps = [p for p in participants if p.get("teamId") == team]
+        if sorted(p.get("teamPosition") or "" for p in ps) != sorted(POSITIONS):
+            return False, "rotas incompletas"
+        jg = next(p for p in ps if p["teamPosition"] == "JUNGLE")
+        if SMITE_ID not in (jg.get("summoner1Id"), jg.get("summoner2Id")):
+            return False, "jungler sem Golpear"
+    return True, ""
 
+
+def save_match(conn, match: dict) -> bool:
+    """Salva a partida se passar nos filtros de qualidade."""
+    ok, _ = validate_match(match)
+    if not ok:
+        return False
+    meta, info = match["metadata"], match["info"]
+    match_id = meta["matchId"]
+    rows = [(match_id, p["teamId"], p["championId"], p["teamPosition"], 1 if p["win"] else 0, p["puuid"])
+            for p in info["participants"]]
     patch = ".".join(info.get("gameVersion", "0.0").split(".")[:2])
-    created = int(info.get("gameCreation", 0))
-    conn.execute("INSERT OR IGNORE INTO partidas VALUES (?, ?, ?)", (match_id, patch, created))
-    conn.executemany("INSERT INTO participantes VALUES (?, ?, ?, ?, ?)", rows)
+    conn.execute("INSERT OR IGNORE INTO partidas VALUES (?, ?, ?, ?)",
+                 (match_id, patch, int(info.get("gameCreation", 0)), int(info["gameDuration"])))
+    conn.executemany("INSERT INTO participantes VALUES (?, ?, ?, ?, ?, ?)", rows)
+    # aproveita para guardar o nick atual dos jogadores que acompanhamos
+    for p in info["participants"]:
+        name, tag = p.get("riotIdGameName"), p.get("riotIdTagline")
+        if name:
+            conn.execute("UPDATE jogadores SET nick = ? WHERE puuid = ?", (f"{name}#{tag}", p["puuid"]))
     return True
 
 
-def mark_player_seen(conn, puuid: str):
-    conn.execute("INSERT OR REPLACE INTO jogadores_vistos VALUES (?, ?)", (puuid, int(time.time())))
+def upsert_player(conn, puuid, elo, pdl, wins, losses):
+    conn.execute(
+        """INSERT INTO jogadores (puuid, elo, pdl, vitorias, derrotas, atualizado_em)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(puuid) DO UPDATE SET elo=excluded.elo, pdl=excluded.pdl,
+               vitorias=excluded.vitorias, derrotas=excluded.derrotas,
+               atualizado_em=excluded.atualizado_em""",
+        (puuid, elo, pdl, wins, losses, int(time.time())))
 
 
-def player_seen_recently(conn, puuid: str, hours: float = 12) -> bool:
-    row = conn.execute("SELECT visto_em FROM jogadores_vistos WHERE puuid = ?", (puuid,)).fetchone()
-    return bool(row) and time.time() - row[0] < hours * 3600
+def jungle_share_recent(conn, puuid: str, match_ids: list[str]) -> tuple[int, float]:
+    """Entre as partidas informadas (já salvas), quantas o jogador jogou e que parte na jungle."""
+    if not match_ids:
+        return 0, 0.0
+    marks = ",".join("?" * len(match_ids))
+    row = conn.execute(
+        f"""SELECT COUNT(*), SUM(rota = 'JUNGLE') FROM participantes
+            WHERE puuid = ? AND match_id IN ({marks})""", [puuid, *match_ids]).fetchone()
+    n, j = row[0], row[1] or 0
+    return n, (j / n if n else 0.0)
 
 
 def count_matches(conn) -> int:
     return conn.execute("SELECT COUNT(*) FROM partidas").fetchone()[0]
+
+
+def jungle_mains(conn, settings: dict) -> list[dict]:
+    """Junglers que passam no filtro: winrate na temporada, partidas e parte das partidas na jungle."""
+    rows = conn.execute(
+        """SELECT j.puuid, j.nick, j.elo, j.pdl, j.vitorias, j.derrotas,
+                  COUNT(p.match_id) AS jogos, SUM(p.rota = 'JUNGLE') AS jg
+           FROM jogadores j JOIN participantes p ON p.puuid = j.puuid
+           GROUP BY j.puuid""").fetchall()
+    mains = []
+    for puuid, nick, elo, pdl, w, l, jogos, jg in rows:
+        total = (w or 0) + (l or 0)
+        if total < settings["partidas_minimas"]:
+            continue
+        wr = w / total
+        share = (jg or 0) / jogos if jogos else 0
+        if wr < settings["winrate_minimo"] or jogos < settings["jogos_main_minimos"] \
+                or share < settings["jungle_minimo"]:
+            continue
+        mains.append({"puuid": puuid, "nick": nick or "?", "elo": elo, "pdl": pdl,
+                      "winrate": wr, "partidas_temporada": total, "jogos_coletados": jogos,
+                      "jungle": share})
+    mains.sort(key=lambda m: -(m["pdl"] or 0))
+    return mains

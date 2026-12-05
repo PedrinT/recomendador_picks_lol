@@ -48,9 +48,8 @@ class RiotClient:
             self.limiter.wait()
             try:
                 r = self.session.get(url, params=params, timeout=20)
-            except requests.RequestException as e:
+            except requests.RequestException:
                 time.sleep(2 ** attempt)
-                last_error = str(e)
                 continue
             if r.status_code == 200:
                 return r.json()
@@ -85,9 +84,13 @@ class RiotClient:
         data = self._get(url)
         return data.get("puuid") if data else None
 
-    def match_ids(self, puuid: str, count: int = 20, start: int = 0, queue: int = 420) -> list[str]:
+    def match_ids(self, puuid: str, count: int = 20, start: int = 0, queue: int = 420,
+                  start_time: int | None = None) -> list[str]:
+        """IDs das partidas ranqueadas mais recentes (máx. 100 por chamada)."""
         url = f"https://{self.region}.api.riotgames.com/lol/match/v5/matches/by-puuid/{puuid}/ids"
-        params = {"queue": queue, "type": "ranked", "start": start, "count": count}
+        params = {"queue": queue, "type": "ranked", "start": start, "count": min(count, 100)}
+        if start_time:
+            params["startTime"] = int(start_time)
         return self._get(url, params) or []
 
     def match(self, match_id: str) -> dict | None:

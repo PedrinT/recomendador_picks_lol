@@ -1,56 +1,129 @@
-"""Coleta partidas ranqueadas de jogadores de elo alto."""
-from database import (count_matches, has_match, mark_player_seen,
-                      player_seen_recently, save_match)
+"""Coleta de partidas focada em junglers GM+ do BR.
+
+1. Pega a lista de Desafiante e Grão-Mestre (já vem com vitórias e derrotas).
+2. Fica só com quem tem o winrate e as partidas mínimas na temporada.
+3. Triagem: olha as partidas mais recentes de cada um para saber se é jungler.
+   O resultado fica salvo e só é reconferido depois de alguns dias.
+4. Para os junglers, baixa as partidas recentes.
+"""
+import time
+
+import config
+from database import (count_matches, has_match, jungle_share_recent, save_match,
+                      upsert_player)
 from riot_api import RiotClient
 
+TIER_NAMES = {"challenger": "Desafiante", "grandmaster": "Grão-Mestre", "master": "Mestre"}
 
-def get_puuids(client: RiotClient, tiers: list[str], log=print) -> list[str]:
-    puuids = []
-    for tier in tiers:
+
+def refresh_players(client: RiotClient, conn, log=print):
+    """Atualiza a tabela de jogadores com a lista de liga GM+."""
+    for tier in config.TIERS:
         entries = client.league_entries(tier)
-        log(f"{tier}: {len(entries)} jogadores")
+        log(f"{TIER_NAMES.get(tier, tier)}: {len(entries)} jogadores")
         for e in entries:
             puuid = e.get("puuid")
             if not puuid and e.get("summonerId"):
                 puuid = client.puuid_from_summoner_id(e["summonerId"])
             if puuid:
-                puuids.append(puuid)
-    # remove duplicados mantendo a ordem
-    return list(dict.fromkeys(puuids))
+                upsert_player(conn, puuid, TIER_NAMES.get(tier, tier), e.get("leaguePoints", 0),
+                              e.get("wins", 0), e.get("losses", 0))
+    conn.commit()
 
 
-def collect(client: RiotClient, conn, tiers: list[str], per_player: int = 20,
-            max_new: int | None = None, log=print, should_stop=lambda: False):
-    """should_stop: função que devolve True quando a coleta deve parar (usada pela interface)."""
-    puuids = get_puuids(client, tiers, log)
-    new_matches = 0
+def candidates(conn, settings: dict) -> list[tuple]:
+    """Jogadores que passam no filtro de winrate, do maior PDL para o menor."""
+    rows = conn.execute(
+        """SELECT puuid, vitorias, derrotas, triagem_em, triagem_jungle, coletado_em
+           FROM jogadores ORDER BY pdl DESC""").fetchall()
+    out = []
+    for puuid, w, l, triagem_em, triagem_jungle, coletado_em in rows:
+        total = (w or 0) + (l or 0)
+        if total >= settings["partidas_minimas"] and w / total >= settings["winrate_minimo"]:
+            out.append((puuid, triagem_em, triagem_jungle, coletado_em))
+    return out
+
+
+def _all_ids(client, puuid, start_time) -> list[str]:
+    """IDs das partidas recentes, em páginas de 100, até o máximo configurado."""
+    ids = []
+    while len(ids) < config.MAX_MATCHES_PER_PLAYER:
+        page = client.match_ids(puuid, count=100, start=len(ids), start_time=start_time)
+        ids.extend(page)
+        if len(page) < 100:
+            break
+    return ids[: config.MAX_MATCHES_PER_PLAYER]
+
+
+def _fetch(client, conn, match_ids, should_stop) -> int:
+    """Baixa e salva as partidas que ainda não estão no banco. Devolve quantas foram salvas."""
+    saved = 0
+    for mid in match_ids:
+        if should_stop():
+            break
+        if has_match(conn, mid):
+            continue
+        match = client.match(mid)
+        if match and save_match(conn, match):
+            saved += 1
+    conn.commit()
+    return saved
+
+
+def collect(client: RiotClient, conn, settings: dict | None = None, max_new: int | None = None,
+            log=print, should_stop=lambda: False) -> int:
+    settings = settings or config.load_settings()
+    refresh_players(client, conn, log)
+    cands = candidates(conn, settings)
+    log(f"Com winrate ≥ {settings['winrate_minimo']*100:.0f}% e ≥ {settings['partidas_minimas']} "
+        f"partidas na temporada: {len(cands)} jogadores")
     log(f"Partidas já no banco: {count_matches(conn)}")
+
+    now = time.time()
+    start_time = int(now - config.COLLECT_DAYS * 86400)
+    new_total = 0
+    junglers = 0
     try:
-        for i, puuid in enumerate(puuids, 1):
+        for i, (puuid, triagem_em, triagem_jungle, coletado_em) in enumerate(cands, 1):
             if should_stop():
                 log("Coleta parada. O que já foi baixado está salvo.")
                 break
-            if player_seen_recently(conn, puuid):
+
+            precisa_triagem = triagem_em is None or now - triagem_em > config.RECLASSIFY_DAYS * 86400
+            if not precisa_triagem and (triagem_jungle or 0) < config.TRIAGE_MIN_SHARE:
+                continue  # já sabemos que não é jungler
+            if not precisa_triagem and coletado_em and now - coletado_em < config.RECOLLECT_HOURS * 3600:
+                junglers += 1
+                continue  # jungler já coletado há pouco tempo
+
+            ids = _all_ids(client, puuid, start_time)
+            if not ids:
+                conn.execute("UPDATE jogadores SET triagem_em = ?, triagem_jungle = 0 WHERE puuid = ?",
+                             (int(now), puuid))
+                conn.commit()
                 continue
-            ids = client.match_ids(puuid, count=per_player)
-            for match_id in ids:
-                if should_stop():
-                    break
-                if has_match(conn, match_id):
+
+            if precisa_triagem:
+                recentes = ids[: config.TRIAGE_MATCHES]
+                new_total += _fetch(client, conn, recentes, should_stop)
+                n, share = jungle_share_recent(conn, puuid, recentes)
+                conn.execute("UPDATE jogadores SET triagem_em = ?, triagem_jungle = ? WHERE puuid = ?",
+                             (int(time.time()), share, puuid))
+                conn.commit()
+                if n == 0 or share < config.TRIAGE_MIN_SHARE:
                     continue
-                match = client.match(match_id)
-                if match and save_match(conn, match):
-                    new_matches += 1
-                if max_new and new_matches >= max_new:
-                    conn.commit()
-                    log(f"Limite de {max_new} partidas novas atingido.")
-                    return new_matches
-            mark_player_seen(conn, puuid)
+
+            junglers += 1
+            new_total += _fetch(client, conn, ids, should_stop)
+            conn.execute("UPDATE jogadores SET coletado_em = ? WHERE puuid = ?", (int(time.time()), puuid))
             conn.commit()
-            log(f"[{i}/{len(puuids)}] partidas novas nesta coleta: {new_matches} "
-                  f"| total no banco: {count_matches(conn)}")
+            log(f"[{i}/{len(cands)}] junglers encontrados: {junglers} | partidas novas: {new_total} "
+                f"| total no banco: {count_matches(conn)}")
+            if max_new and new_total >= max_new:
+                log(f"Limite de {max_new} partidas novas atingido.")
+                break
     except KeyboardInterrupt:
         log("Coleta interrompida. O que já foi baixado está salvo.")
     finally:
         conn.commit()
-    return new_matches
+    return new_total

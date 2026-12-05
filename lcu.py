@@ -64,11 +64,8 @@ class LCU:
         return self.get("/lol-champ-select/v1/session")
 
 
-def parse_session(session: dict, rota_padrao: str | None = None) -> tuple[Draft | None, int]:
-    """Converte a sessão do cliente num Draft. Devolve também o campeão que você já escolheu/está mostrando.
-
-    rota_padrao é usada quando o cliente não informa sua rota (escolha às cegas, normal etc.).
-    """
+def parse_session(session: dict) -> tuple[Draft, int]:
+    """Converte a sessão do cliente num Draft. Devolve também o campeão que você escolheu/está mostrando."""
     me = session.get("localPlayerCellId")
     my_pos, my_champ = None, 0
     allies = []
@@ -91,7 +88,4 @@ def parse_session(session: dict, rota_padrao: str | None = None) -> tuple[Draft 
             if a.get("type") == "ban" and a.get("completed") and a.get("championId", 0) > 0:
                 bans.add(a["championId"])
 
-    my_pos = rota_padrao or my_pos
-    if my_pos is None:
-        return None, my_champ
-    return Draft(rota=my_pos, aliados=allies, inimigos=enemies, banidos=bans), my_champ
+    return Draft(aliados=allies, inimigos=enemies, banidos=bans, minha_rota=my_pos), my_champ

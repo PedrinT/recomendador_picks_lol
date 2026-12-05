@@ -1,62 +1,42 @@
-"""Sua lista de campeões por rota, guardada em meus_campeoes.txt.
-
-O arquivo pode ser editado à mão (um campeão por linha, abaixo da rota)
-ou pelos comandos `python main.py lista ...`.
-"""
-from config import BASE_DIR, POSITIONS
+"""Sua lista de junglers, guardada em meus_campeoes.txt (um campeão por linha)."""
+from config import BASE_DIR
 
 POOL_PATH = BASE_DIR / "meus_campeoes.txt"
 
-SECTION_NAMES = {"TOP": "top", "JUNGLE": "jg", "MIDDLE": "mid", "BOTTOM": "adc", "UTILITY": "sup"}
-SECTION_ALIASES = {
-    "top": "TOP", "topo": "TOP",
-    "jg": "JUNGLE", "jungle": "JUNGLE", "selva": "JUNGLE",
-    "mid": "MIDDLE", "meio": "MIDDLE",
-    "adc": "BOTTOM", "bot": "BOTTOM", "atirador": "BOTTOM",
-    "sup": "UTILITY", "suporte": "UTILITY",
-}
-
-HEADER = """# Seus campeões por rota.
-# Coloque um campeão por linha abaixo da rota. A ordem não importa:
+HEADER = """# Sua lista de junglers. Um campeão por linha; a ordem não importa:
 # a cada partida o programa ordena do melhor pro pior para aquele draft.
 # Linhas começando com # são ignoradas.
 """
 
 
-def load_pool_names() -> dict[str, list[str]]:
-    pool = {p: [] for p in POSITIONS}
+def load_pool_names() -> list[str]:
+    """Lê a lista. Aceita o formato antigo com rotas: usa só a parte [jg]."""
     if not POOL_PATH.exists():
-        return pool
-    current = None
+        return []
+    names, section = [], None
     for raw in POOL_PATH.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         if line.startswith("[") and line.endswith("]"):
-            current = SECTION_ALIASES.get(line[1:-1].strip().lower())
+            section = line[1:-1].strip().lower()
             continue
-        if current and line not in pool[current]:
-            pool[current].append(line)
-    return pool
+        if section in (None, "jg", "jungle", "selva") and line not in names:
+            names.append(line)
+    return names
 
 
-def save_pool_names(pool: dict[str, list[str]]):
-    lines = [HEADER]
-    for pos in POSITIONS:
-        lines.append(f"[{SECTION_NAMES[pos]}]")
-        lines.extend(pool.get(pos, []))
-        lines.append("")
-    POOL_PATH.write_text("\n".join(lines), encoding="utf-8")
+def save_pool_names(names: list[str]):
+    POOL_PATH.write_text(HEADER + "\n".join(names) + "\n", encoding="utf-8")
 
 
-def load_pool_ids(champs) -> tuple[dict[str, list[int]], list[str]]:
+def load_pool_ids(champs) -> tuple[list[int], list[str]]:
     """Converte os nomes em IDs. Devolve também os nomes não reconhecidos."""
-    ids, unknown = {p: [] for p in POSITIONS}, []
-    for pos, names in load_pool_names().items():
-        for name in names:
-            cid = champs.find(name)
-            if cid is None:
-                unknown.append(name)
-            elif cid not in ids[pos]:
-                ids[pos].append(cid)
+    ids, unknown = [], []
+    for name in load_pool_names():
+        cid = champs.find(name)
+        if cid is None:
+            unknown.append(name)
+        elif cid not in ids:
+            ids.append(cid)
     return ids, unknown

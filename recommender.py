@@ -1,14 +1,13 @@
-"""O modelo de recomendação: dá uma nota para cada campeão disponível.
+"""O modelo de recomendação de jungle: dá uma nota para cada jungler disponível.
 
-nota = (winrate base - 50%)
-     + W_LANE  * vantagem contra o adversário de rota
-     + W_ENEMY * vantagem contra cada outro inimigo
-     + W_ALLY  * sinergia com cada aliado
+nota = (winrate do campeão na jungle - 50%)
+     + 1,0  x vantagem contra o jungler inimigo
+     + peso x vantagem contra cada outro inimigo (mid pesa mais, depois top, bot e suporte)
+     + peso x sinergia com cada aliado (mid e suporte pesam mais)
 
-Se você tiver uma lista de campeões para a rota, só eles são ordenados.
-
-Cada "vantagem" é: winrate suavizado do campeão naquela situação menos o
+Cada "vantagem" é o winrate suavizado do campeão naquela situação menos o
 winrate base dele. Somando 50% à nota, temos um winrate estimado.
+Os dados vêm só de junglers mains GM+ que passam no filtro de winrate.
 """
 import math
 from dataclasses import dataclass, field
@@ -17,14 +16,16 @@ from itertools import permutations
 import config
 from config import POSITIONS
 
+ROTA = "JUNGLE"
+
 
 @dataclass
 class Draft:
-    rota: str                                   # sua rota (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY)
     aliados: list[tuple[int, str | None]] = field(default_factory=list)  # (campeão, rota ou None)
     inimigos: list[int] = field(default_factory=list)
     banidos: set[int] = field(default_factory=set)
-    lista: list[int] | None = None              # sua lista para a rota (None = todos os campeões)
+    lista: list[int] | None = None              # sua lista (None = todos os junglers)
+    minha_rota: str | None = None               # rota que o cliente deu para você
 
 
 @dataclass
@@ -43,39 +44,52 @@ class Recomendacao:
 class Recommender:
     def __init__(self, stats: dict, cfg=config):
         self.cfg = cfg
-        self.base = {self._k(k): tuple(v) for k, v in stats["base"].items()}
-        self.contra = {self._k(k): tuple(v) for k, v in stats["contra"].items()}
-        self.com = {self._k(k): tuple(v) for k, v in stats["com"].items()}
+        self.info = {k: stats.get(k) for k in ("partidas", "lados_validos", "junglers", "patches")}
+        self.papeis = {}
+        for k, g in stats["papeis"].items():
+            c, pos = k.split("|")
+            self.papeis[(int(c), pos)] = g
         self.role_games = {p: 0 for p in POSITIONS}
-        for (c, pos), (g, _) in self.base.items():
+        for (c, pos), g in self.papeis.items():
             self.role_games[pos] += g
+        self.base = {int(k): tuple(v) for k, v in stats["base"].items()}
+        self.contra = {self._k3(k): tuple(v) for k, v in stats["contra"].items()}
+        self.com = {self._k3(k): tuple(v) for k, v in stats["com"].items()}
+        self.jungle_total = sum(g for g, _ in self.base.values())
 
     @staticmethod
-    def _k(key: str):
-        parts = key.split("|")
-        return tuple(int(x) if x.lstrip("-").isdigit() else x for x in parts)
+    def _k3(key: str):
+        a, b, pos = key.split("|")
+        return int(a), int(b), pos
 
-    # ---------- estatísticas suavizadas ----------
-    def games(self, c, pos) -> int:
-        return self.base.get((c, pos), (0, 0))[0]
+    # ---------- estatísticas ----------
+    def games(self, c) -> int:
+        """Partidas do campeão na jungle (só de junglers mains)."""
+        return self.base.get(c, (0, 0))[0]
 
-    def base_wr(self, c, pos) -> float:
-        g, w = self.base.get((c, pos), (0, 0))
+    def jungle_share(self, c) -> float:
+        return self.games(c) / self.jungle_total if self.jungle_total else 0.0
+
+    def is_jungler(self, c) -> bool:
+        return self.games(c) >= self.cfg.MIN_GAMES and self.jungle_share(c) >= self.cfg.MIN_PICK_SHARE
+
+    def base_wr(self, c) -> float:
+        g, w = self.base.get(c, (0, 0))
         return (w + self.cfg.K_BASE * 0.5) / (g + self.cfg.K_BASE)
 
     def pick_share(self, c, pos) -> float:
         total = self.role_games.get(pos, 0)
-        return self.games(c, pos) / total if total else 0.0
+        return self.papeis.get((c, pos), 0) / total if total else 0.0
 
-    def _pair_delta(self, table, c, pos, other, other_pos) -> tuple[float, int]:
-        prior = self.base_wr(c, pos)
-        g, w = table.get((c, pos, other, other_pos), (0, 0))
+    def _delta(self, table, c, other, pos) -> tuple[float, int]:
+        prior = self.base_wr(c)
+        g, w = table.get((c, other, pos), (0, 0))
         smoothed = (w + self.cfg.K_PAIR * prior) / (g + self.cfg.K_PAIR)
         return smoothed - prior, g
 
-    # ---------- descobrir a rota de cada campeão ----------
+    # ---------- rotas ----------
     def infer_roles(self, champs: list[int], positions: list[str]) -> dict[int, str]:
-        """Escolhe a distribuição de rotas mais provável, com base em onde cada campeão é jogado."""
+        """Distribuição de rotas mais provável, com base em onde cada campeão é jogado."""
         if not champs:
             return {}
         champs = champs[: len(positions)]
@@ -94,60 +108,44 @@ class Recommender:
     def candidates(self, draft: Draft) -> list[int]:
         taken = self.taken(draft)
         if draft.lista:
-            # sua lista: todos entram, mesmo com poucos dados (a suavização cuida disso)
             return [c for c in draft.lista if c not in taken]
-        out = []
-        for (c, pos), (g, _) in self.base.items():
-            if pos != draft.rota or c in taken:
-                continue
-            if g < self.cfg.MIN_GAMES or self.pick_share(c, pos) < self.cfg.MIN_PICK_SHARE:
-                continue
-            out.append(c)
-        return out
+        return [c for c in self.base if c not in taken and self.is_jungler(c)]
 
     def unavailable(self, draft: Draft) -> list[int]:
-        """Campeões da sua lista que foram banidos ou escolhidos por outra pessoa."""
         if not draft.lista:
             return []
         taken = self.taken(draft)
         return [c for c in draft.lista if c in taken]
 
     def recommend(self, draft: Draft, top: int | None = 10, nome=str) -> list[Recomendacao]:
-        if draft.rota not in POSITIONS:
-            raise ValueError(f"Rota inválida: {draft.rota}")
-
-        # rotas dos aliados: usa a informada; as que faltam são deduzidas
-        ally_roles = {c: p for c, p in draft.aliados if p in POSITIONS}
-        free = [p for p in POSITIONS if p != draft.rota and p not in ally_roles.values()]
-        unknown = [c for c, p in draft.aliados if p not in POSITIONS]
+        ally_roles = {c: p for c, p in draft.aliados if p in POSITIONS and p != ROTA}
+        free = [p for p in POSITIONS if p != ROTA and p not in ally_roles.values()]
+        unknown = [c for c, p in draft.aliados if p not in POSITIONS or p == ROTA]
         ally_roles.update(self.infer_roles(unknown, free))
-
-        # rotas dos inimigos sempre são deduzidas (o cliente não mostra)
         enemy_roles = self.infer_roles(list(draft.inimigos), POSITIONS)
 
         results = []
         for c in self.candidates(draft):
-            base = self.base_wr(c, draft.rota) - 0.5
-            lane = enemies = allies = 0.0
+            base = self.base_wr(c) - 0.5
+            vs_jg = enemies = allies = 0.0
             det = []
             for e, epos in enemy_roles.items():
-                d, g = self._pair_delta(self.contra, c, draft.rota, e, epos)
-                if epos == draft.rota:
-                    lane += self.cfg.W_LANE * d
-                    det.append(f"vs {nome(e)} (rota) {d*100:+.1f}pp [{g} jogos]")
+                d, g = self._delta(self.contra, c, e, epos)
+                w = self.cfg.W_ENEMY.get(epos, 0.3)
+                if epos == ROTA:
+                    vs_jg += w * d
+                    det.append(f"vs {nome(e)} (jungler) {d*100:+.1f}pp [{g} jogos]")
                 else:
-                    enemies += self.cfg.W_ENEMY * d
+                    enemies += w * d
                     if abs(d) >= 0.01:
                         det.append(f"vs {nome(e)} {d*100:+.1f}pp")
             for a, apos in ally_roles.items():
-                d, g = self._pair_delta(self.com, c, draft.rota, a, apos)
-                allies += self.cfg.W_ALLY * d
+                d, g = self._delta(self.com, c, a, apos)
+                allies += self.cfg.W_ALLY.get(apos, 0.35) * d
                 if abs(d) >= 0.01:
                     det.append(f"com {nome(a)} {d*100:+.1f}pp")
-
-            parts = {"base": base, "rota": lane, "inimigos": enemies, "aliados": allies}
-            results.append(Recomendacao(c, sum(parts.values()), parts,
-                                        self.games(c, draft.rota), det))
+            parts = {"base": base, "jungler": vs_jg, "inimigos": enemies, "aliados": allies}
+            results.append(Recomendacao(c, sum(parts.values()), parts, self.games(c), det))
 
         results.sort(key=lambda r: r.nota, reverse=True)
         return results if top is None else results[:top]

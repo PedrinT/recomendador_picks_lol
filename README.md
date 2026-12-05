@@ -1,165 +1,117 @@
-# Recomendador de Picks (LoL)
+# Recomendador de Junglers (LoL)
 
-Sugere o melhor campeão para a sua rota com base nos picks e bans da partida:
-counters contra os inimigos, sinergia com os aliados e força do campeão no patch.
-Funciona ao vivo, lendo a seleção de campeões do cliente aberto.
+Sugere o melhor jungler para cada draft, com base nos picks e bans da partida:
+counter contra o jungler inimigo, confrontos com as outras rotas inimigas e
+sinergia com os aliados (principalmente mid e suporte). Funciona ao vivo, lendo a
+seleção de campeões do cliente aberto.
+
+Os dados vêm só de **junglers mains do GM+ do BR** com bom winrate na temporada,
+para que as estatísticas reflitam como a jungle é jogada no topo do servidor.
 
 ## Instalação
 
 Precisa de Python 3.10 ou mais novo.
 
-```
-pip install -r requirements.txt
-```
-
-## Jeito mais fácil: a interface
-
-Dê dois cliques em **`Abrir recomendador.bat`** (ou rode `python app.py`).
-A janela tem três abas:
-
-- **Ao vivo**: com o LoL aberto, mostra as sugestões durante a seleção de
-  campeões, da melhor pra pior, com a foto de cada campeão e um destaque pra
-  melhor escolha. Clique num campeão pra ver o porquê da nota.
-- **Minha lista**: escolha a rota e clique nas fotos dos campeões pra colocar ou
-  tirar da lista, como na seleção do jogo. Dá pra filtrar por classe (Lutador,
-  Tanque, Mago, Assassino, Atirador, Suporte), buscar pelo nome e mostrar só os
-  campeões que realmente são jogados naquela rota. Salva na hora.
-
-Na primeira vez que abrir, o app baixa as fotos dos campeões (leva alguns segundos).
-- **Dados**: botões pra coletar partidas, parar e calcular as estatísticas.
-
-Os passos abaixo explicam o mesmo processo pela linha de comando.
-
-## Atualizações
-
-Quando sai uma versão nova, aparece uma faixa no topo do app com o botão
-**Atualizar agora**. Também dá pra verificar na aba Dados ou rodar
-`python main.py atualizar`.
-
-A atualização troca só os arquivos de código. Suas partidas coletadas (`dados/`),
-a chave (`.env`) e a lista de campeões (`meus_campeoes.txt`) nunca são
-alteradas, e esses arquivos também não vão para o GitHub.
-
-## Instalando do zero
-
-Baixe o projeto em **Code → Download ZIP** nesta página do GitHub, extraia,
-rode `pip install -r requirements.txt` e crie o `.env` com a sua chave
-(passo 1 abaixo).
-
-## 1. Chave da Riot
-
-1. Entre em https://developer.riotgames.com com sua conta Riot.
-2. Copie a "Development API Key" (começa com `RGAPI-`).
-3. Copie o arquivo `.env.example` com o nome `.env` e cole a chave:
+1. Baixe o projeto em **Code → Download ZIP** nesta página e extraia.
+2. Rode `pip install -r requirements.txt`.
+3. Crie a chave da Riot em https://developer.riotgames.com (a "Development API Key",
+   que começa com `RGAPI-`). Copie o arquivo `.env.example` com o nome `.env` e cole:
 
 ```
 RIOT_API_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
-A chave de desenvolvimento **expira a cada 24h**. Quando a coleta reclamar de
-chave recusada, gere outra no site e atualize o `.env`.
+A chave de desenvolvimento **expira a cada 24h**. Quando a coleta reclamar de chave
+recusada, gere outra no site e atualize o `.env`.
 
-## 2. Coletar partidas
+## Usando
 
-```
-python main.py coletar
-```
+Dê dois cliques em **`Abrir recomendador.bat`** (ou rode `python app.py`).
 
-Baixa as partidas ranqueadas recentes dos jogadores Desafiante e Grão-Mestre do BR.
-O limite da chave de desenvolvimento é de 100 requisições a cada 2 minutos, então
-rendem umas **2.500 partidas por hora**. Dá pra deixar rodando e parar com
-Ctrl+C a qualquer momento: o que já foi baixado fica salvo, e na próxima vez a
-coleta continua de onde parou.
+- **Ao vivo**: com o LoL aberto, mostra durante a seleção de campeões os junglers
+  da melhor pra pior escolha, com destaque para o melhor e o porquê de cada nota.
+- **Minha lista**: clique nas fotos para montar sua lista de junglers. Dá pra
+  filtrar por classe, buscar pelo nome e mostrar só os campeões jogados na jungle.
+  Com a lista vazia, o app considera todos os junglers.
+- **Dados**: coleta de partidas, cálculo das estatísticas, ajustes do filtro e a
+  lista dos junglers que estão sendo usados.
 
-Opções úteis:
-- `--elos challenger,grandmaster,master` inclui Mestre (mais partidas, elo um pouco menor)
-- `--max 500` para depois de 500 partidas novas
+Na primeira vez: aba **Dados → Coletar partidas**, deixe rodando (de preferência
+algumas horas), depois **Parar → Calcular estatísticas**.
 
-Quanto mais partidas, melhor: com ~10 mil já aparecem os counters mais fortes
-dos campeões populares; com 50 mil ou mais o modelo fica bem mais confiável.
+## Como a coleta funciona
 
-## 3. Calcular as estatísticas
+1. Pega a lista de Desafiante e Grão-Mestre do BR, que já traz vitórias e derrotas.
+2. Fica com quem tem **winrate ≥ 54%** e **≥ 100 partidas** na temporada.
+3. **Triagem**: olha as 5 partidas mais recentes de cada um para saber se é jungler.
+   Quem não é fica marcado e só é reconferido depois de 7 dias.
+4. Para os junglers, baixa até 200 partidas ranqueadas dos últimos 28 dias.
 
-```
-python main.py estatisticas
-```
+Filtros de qualidade em cada partida: só soloq, sem partidas com menos de 15
+minutos, e jungler sem Golpear descarta a partida (rota registrada errada).
 
-Rode de novo sempre que coletar mais partidas. Com `--patches 2` ele usa só os
-dois patches mais recentes (recomendado depois que já tiver bastante dado).
+O limite da chave (100 requisições a cada 2 minutos) rende cerca de **2.500
+partidas por hora**. A coleta pode ser parada e retomada quando quiser.
 
-## 4. Montar sua lista de campeões
+## Filtro de jungle main
 
-Você escolhe quais campeões quer ver em cada rota, e o programa ordena só eles,
-do melhor pro pior para cada draft. A lista fica salva no arquivo
-`meus_campeoes.txt` e só muda quando você mudar.
+Na hora de calcular as estatísticas, só contam os junglers que:
 
-```
-python main.py lista                                  # mostra a lista
-python main.py lista adicionar mid "Ahri, Syndra, Zed"
-python main.py lista remover mid Zed
-python main.py lista limpar mid
-```
+- têm o winrate e as partidas mínimas na temporada;
+- jogaram jungle em **pelo menos 70%** das partidas coletadas (mínimo de 10).
 
-Também dá pra abrir o `meus_campeoes.txt` no Bloco de Notas e editar à mão:
-um campeão por linha, abaixo da rota (`[top]`, `[jg]`, `[mid]`, `[adc]`, `[sup]`).
-Se a lista de uma rota estiver vazia, o programa sugere entre todos os campeões.
-
-## 5. Usar
-
-**Ao vivo:** com o cliente do LoL aberto, rode:
-
-```
-python main.py ao-vivo
-```
-
-Ao entrar na seleção de campeões, a lista se atualiza a cada pick e ban, mostrando
-os campeões da sua lista do melhor pro pior. Os que foram banidos ou escolhidos
-por outra pessoa aparecem separados no fim. Dá pra editar a lista com o programa
-aberto: ela é relida a cada mudança no draft.
-
-Use `--todos` pra ignorar sua lista e ver os melhores entre todos os campeões.
-Em modos sem rota definida, informe a sua com `--rota mid`.
-
-**Simulando um draft:**
-
-```
-python main.py simular --rota mid --inimigos "Ahri,Lee Sin" --aliados "Thresh" --bans "Yasuo"
-```
-
-Rotas aceitas: `top`, `jg`, `mid`, `adc`, `sup`.
+Todos esses números, e quantos patches recentes usar, podem ser mudados na aba
+Dados. Depois de mudar, clique em **Calcular estatísticas** (não precisa coletar
+de novo). Filtro mais rígido = dados mais "de elite", porém em menor quantidade.
 
 ## Como a nota é calculada
 
-Para cada campeão disponível na sua rota:
-
 ```
-nota = (winrate do campeão na rota − 50%)
-     + 1,0 × vantagem contra o adversário de rota
-     + 0,5 × vantagem contra cada outro inimigo
-     + 0,5 × sinergia com cada aliado
+nota = (winrate do campeão na jungle − 50%)
+     + 1,0  × vantagem contra o jungler inimigo
+     + 0,45 × vantagem contra o mid inimigo
+     + 0,35 × contra o top · 0,3 × contra o atirador · 0,3 × contra o suporte
+     + 0,6  × sinergia com o mid e com o suporte aliados
+     + 0,35 × sinergia com o top e com o atirador aliados
 ```
 
 - **Vantagem/sinergia** = winrate do campeão naquela situação menos o winrate normal dele.
-- **Suavização:** confrontos com poucas partidas são puxados pra perto da média,
-  pra que 5 vitórias em 6 jogos não virem "83% de winrate".
+- **Suavização**: confrontos com poucas partidas são puxados para perto da média.
 - **Rotas dos inimigos** são deduzidas pelos campeões, já que o cliente não as mostra.
 
-A coluna "WR est." é 50% + a nota: uma estimativa de chance de vitória da escolha.
-Todos os pesos ficam em `config.py` para você ajustar.
+A coluna "WR est." é 50% + a nota. Os pesos ficam em `config.py`.
+
+## Atualizações
+
+Quando sai versão nova, aparece uma faixa no topo do app com **Atualizar agora**
+(ou use **Verificar atualização** na aba Dados, ou `python main.py atualizar`).
+Suas partidas (`dados/`), a chave (`.env`) e a lista (`meus_campeoes.txt`) nunca
+são alteradas e não vão para o GitHub.
+
+## Linha de comando
+
+```
+python main.py coletar              # coleta
+python main.py estatisticas         # calcula
+python main.py junglers             # lista os junglers do filtro
+python main.py lista adicionar "Lee Sin, Viego"
+python main.py simular --inimigos "Vi,Ahri" --aliados "Orianna"
+python main.py atualizar
+```
 
 ## Arquivos
 
 | Arquivo | O que faz |
 |---|---|
 | `app.py` | interface gráfica |
-| `main.py` | comandos da linha de comando |
+| `main.py` | linha de comando |
+| `collector.py` | coleta focada em junglers GM+ |
 | `riot_api.py` | acesso à API da Riot com controle de limite |
-| `collector.py` | coleta de partidas de elo alto |
-| `database.py` | banco SQLite (`dados/partidas.db`) |
+| `database.py` | banco SQLite (`dados/jungle.db`) e filtro de mains |
 | `stats.py` | contagem de confrontos e sinergias |
 | `recommender.py` | o modelo de recomendação |
 | `lcu.py` | leitura da seleção de campeões do cliente |
-| `champions.py` | nomes dos campeões (Data Dragon) |
-| `my_pool.py` | sua lista de campeões (`meus_campeoes.txt`) |
+| `champions.py` | nomes, classes e fotos dos campeões (Data Dragon) |
+| `my_pool.py` | sua lista de junglers |
 | `updater.py` | atualização automática pelo GitHub |
-| `config.py` | servidor, pesos e parâmetros |
+| `config.py` | parâmetros da coleta e do modelo |

@@ -1,4 +1,4 @@
-"""Interface gráfica do recomendador de picks.
+"""Interface gráfica do recomendador de junglers.
 
 Abra com:  python app.py
 (ou dê dois cliques em "Abrir recomendador.bat")
@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import config
-from config import POSITION_NAMES, POSITIONS
+from config import POSITION_NAMES
 
 # ---------------- cores ----------------
 BG = "#10141c"
@@ -21,13 +21,6 @@ MUTED = "#8a93a6"
 ACCENT = "#c8a046"
 GOOD = "#5cc98b"
 BAD = "#e0646a"
-
-ELOS = {
-    "Desafiante + Grão-Mestre": ["challenger", "grandmaster"],
-    "Desafiante + Grão-Mestre + Mestre": ["challenger", "grandmaster", "master"],
-}
-
-ROLE_SHORT = {"TOP": "Topo", "JUNGLE": "Selva", "MIDDLE": "Meio", "BOTTOM": "Atirador", "UTILITY": "Suporte"}
 
 ICON_BIG = 60     # tamanho na grade (ícones do Data Dragon têm 120px)
 ICON_SMALL = 30   # tamanho nas tabelas
@@ -192,7 +185,7 @@ class IconStrip(tk.Frame):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Recomendador de Picks")
+        self.title("Recomendador de Junglers")
         self.geometry("1000x700")
         self.minsize(760, 540)
         self.configure(bg=BG)
@@ -325,6 +318,7 @@ class App(tk.Tk):
                     rowheight=36, borderwidth=0)
         s.configure("Treeview.Heading", background=FIELD, foreground=MUTED, borderwidth=0)
         s.map("Treeview", background=[("selected", HOVER)])
+        s.configure("Small.Treeview", rowheight=26)
 
     def load_model(self, silent=False) -> bool:
         from recommender import Recommender
@@ -400,18 +394,12 @@ class LiveTab(ttk.Frame):
         top.pack(fill="x", padx=14, pady=(12, 6))
         self.status = ttk.Label(top, text="Procurando o cliente do LoL...", style="Title.TLabel")
         self.status.pack(side="left")
-
-        opts = ttk.Frame(top)
-        opts.pack(side="right")
-        ttk.Label(opts, text="Rota:", style="Muted.TLabel").pack(side="left", padx=(0, 4))
-        self.rota_var = tk.StringVar(value="Automática")
-        rota = ttk.Combobox(opts, textvariable=self.rota_var, state="readonly", width=11,
-                            values=["Automática"] + [ROLE_SHORT[p] for p in POSITIONS])
-        rota.pack(side="left", padx=(0, 12))
-        rota.bind("<<ComboboxSelected>>", lambda e: self.refresh(force=True))
         self.todos_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Ignorar minha lista", variable=self.todos_var,
-                        command=lambda: self.refresh(force=True)).pack(side="left")
+        ttk.Checkbutton(top, text="Ignorar minha lista", variable=self.todos_var,
+                        command=lambda: self.refresh(force=True)).pack(side="right")
+
+        self.warn = ttk.Label(self, text="", style="Muted.TLabel", foreground=BAD)
+        self.warn.pack(anchor="w", padx=14)
 
         # linha do topo: draft à esquerda, melhor escolha à direita
         head = ttk.Frame(self)
@@ -425,7 +413,7 @@ class LiveTab(ttk.Frame):
         best = tk.Frame(head, bg=PANEL, width=300)
         best.pack(side="right", fill="y", padx=(8, 0))
         best.pack_propagate(False)
-        ttk.Label(best, text="MELHOR ESCOLHA", style="PanelMuted.TLabel",
+        ttk.Label(best, text="MELHOR JUNGLER PRA ESSE DRAFT", style="PanelMuted.TLabel",
                   font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=12, pady=(8, 0))
         row = tk.Frame(best, bg=PANEL)
         row.pack(fill="x", padx=12, pady=6)
@@ -443,9 +431,15 @@ class LiveTab(ttk.Frame):
                                    style="Muted.TLabel")
         self.title_lbl.pack(anchor="w", padx=14, pady=(8, 2))
 
-        cols = ("pos", "wr", "base", "rota", "inim", "aliad", "jogos")
-        heads = ("#", "WR est.", "Base", "Rota", "Inimigos", "Aliados", "Jogos")
-        widths = (36, 80, 70, 70, 80, 80, 90)
+        # textos de baixo primeiro (side=bottom), para nunca serem empurrados pra fora pela tabela
+        self.unavail = ttk.Label(self, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.unavail.pack(side="bottom", anchor="w", padx=14, pady=(0, 10))
+        self.why = ttk.Label(self, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.why.pack(side="bottom", anchor="w", padx=14, pady=(6, 2))
+
+        cols = ("pos", "wr", "base", "jg", "inim", "aliad", "jogos")
+        heads = ("#", "WR est.", "Base", "vs Jungler", "Inimigos", "Aliados", "Jogos")
+        widths = (36, 80, 70, 90, 80, 80, 90)
         tree_frame = ttk.Frame(self)
         tree_frame.pack(fill="both", expand=True, padx=14)
         self.tree = ttk.Treeview(tree_frame, columns=cols, show="tree headings", selectmode="browse")
@@ -461,11 +455,6 @@ class LiveTab(ttk.Frame):
         sb.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.bind("<<TreeviewSelect>>", self.show_why)
-
-        self.why = ttk.Label(self, text="", style="Muted.TLabel", wraplength=900, justify="left")
-        self.why.pack(anchor="w", padx=14, pady=(6, 2))
-        self.unavail = ttk.Label(self, text="", style="Muted.TLabel", wraplength=900, justify="left")
-        self.unavail.pack(anchor="w", padx=14, pady=(0, 10))
         self.bind("<Configure>", lambda e: (self.why.configure(wraplength=max(300, e.width - 40)),
                                             self.unavail.configure(wraplength=max(300, e.width - 40))))
         self.start()
@@ -523,24 +512,20 @@ class LiveTab(ttk.Frame):
         if self.running.is_set():
             self.after(200, self._poll)
 
-    def selected_rota(self):
-        v = self.rota_var.get()
-        for p, n in ROLE_SHORT.items():
-            if n == v:
-                return p
-        return None
-
     def _handle_session(self, session):
         from lcu import parse_session
         if not session:
             self.status.config(text="Conectado. Fora da seleção de campeões.")
+            self.warn.config(text="")
             return
-        draft, _my_champ = parse_session(session, self.selected_rota())
-        if draft is None:
-            self.status.config(text="O cliente não informou sua rota. Escolha a rota no canto superior direito.")
-            return
+        draft, _my_champ = parse_session(session)
         self.status.config(text="Seleção de campeões em andamento")
-        key = (draft.rota, tuple(draft.aliados), tuple(draft.inimigos), tuple(sorted(draft.banidos)))
+        if draft.minha_rota and draft.minha_rota != "JUNGLE":
+            self.warn.config(text=f"Atenção: nesta partida sua rota é "
+                                  f"{POSITION_NAMES[draft.minha_rota]}. As sugestões continuam sendo de jungle.")
+        else:
+            self.warn.config(text="")
+        key = (tuple(draft.aliados), tuple(draft.inimigos), tuple(sorted(draft.banidos)))
         self.last_draft = draft
         if key != self.last_key:
             self.last_key = key
@@ -562,9 +547,6 @@ class LiveTab(ttk.Frame):
         draft = self.last_draft
         if draft is None:
             return
-        rota_forcada = self.selected_rota()
-        if rota_forcada:
-            draft.rota = rota_forcada
         name = self.app.champs.name
         self.strip_allies.set([c for c, _ in draft.aliados])
         self.strip_enemies.set(draft.inimigos)
@@ -580,11 +562,11 @@ class LiveTab(ttk.Frame):
             return
 
         from my_pool import load_pool_ids
-        pool = {} if self.todos_var.get() else load_pool_ids(self.app.champs)[0]
-        draft.lista = pool.get(draft.rota) or None
+        pool = [] if self.todos_var.get() else load_pool_ids(self.app.champs)[0]
+        draft.lista = pool or None
         self.recs = self.app.model.recommend(draft, top=None if draft.lista else 15, nome=name)
-        origem = "sua lista" if draft.lista else "todos os campeões"
-        self.title_lbl.config(text=f"{POSITION_NAMES[draft.rota]}: {origem}, da melhor pra pior escolha")
+        origem = "sua lista" if draft.lista else "todos os junglers"
+        self.title_lbl.config(text=f"Jungle: {origem}, da melhor pra pior escolha")
 
         for i, r in enumerate(self.recs, 1):
             p = r.partes
@@ -593,7 +575,7 @@ class LiveTab(ttk.Frame):
             self.tree.insert("", "end", iid=str(i - 1), tags=(tag,), text="  " + name(r.campeao),
                              image=self.app.icons.get(r.campeao, ICON_SMALL), values=(
                                  i, f"{r.winrate_estimado*100:.1f}%", fmt_pp(p["base"]),
-                                 fmt_pp(p["rota"]), fmt_pp(p["inimigos"]), fmt_pp(p["aliados"]), jogos))
+                                 fmt_pp(p["jungler"]), fmt_pp(p["inimigos"]), fmt_pp(p["aliados"]), jogos))
         self._set_best(self.recs[0] if self.recs else None)
         if self.recs:
             self.tree.selection_set("0")
@@ -629,26 +611,15 @@ class PoolTab(ttk.Frame):
     def __init__(self, parent, app: App):
         super().__init__(parent)
         self.app = app
-        self.rota = "TOP"
         self.classe = None        # filtro de classe (None = todas)
         self._search_job = None
 
         from my_pool import load_pool_names
         self.pool = load_pool_names()
 
-        # rotas
-        roles = ttk.Frame(self)
-        roles.pack(fill="x", padx=14, pady=(12, 6))
-        self.role_buttons = {}
-        for p in POSITIONS:
-            b = ttk.Button(roles, text=ROLE_SHORT[p], style="Role.TButton",
-                           command=lambda p=p: self.select_role(p))
-            b.pack(side="left", padx=(0, 6))
-            self.role_buttons[p] = b
-
         # filtros: busca + opção na primeira linha, classes na segunda
         filters = ttk.Frame(self)
-        filters.pack(fill="x", padx=14, pady=(2, 4))
+        filters.pack(fill="x", padx=14, pady=(12, 4))
         ttk.Label(filters, text="Buscar:", style="Muted.TLabel").pack(side="left")
         self.search = tk.StringVar()
         self.search.trace_add("write", lambda *a: self._schedule_filter())
@@ -658,7 +629,7 @@ class PoolTab(ttk.Frame):
         entry.bind("<Escape>", lambda e: self.search.set(""))
 
         self.common_var = tk.BooleanVar(value=self.app.model is not None)
-        self.common_chk = ttk.Checkbutton(filters, text="Só os jogados nesta rota",
+        self.common_chk = ttk.Checkbutton(filters, text="Só os jogados na jungle",
                                           variable=self.common_var, command=self.apply_filter)
         self.common_chk.pack(side="left")
 
@@ -701,12 +672,13 @@ class PoolTab(ttk.Frame):
                           for cid in app.champs.names}
         self.tiles_mine: dict[int, Tile] = {}
         self.select_class(None, apply=False)
-        self.select_role("TOP")
+        self.apply_filter()
+        self.fill_mine()
 
     # ---------- dados ----------
     def pool_ids(self) -> list[int]:
         ids = []
-        for n in self.pool[self.rota]:
+        for n in self.pool:
             cid = self.app.champs.find(n)
             if cid is not None:
                 ids.append(cid)
@@ -720,13 +692,6 @@ class PoolTab(ttk.Frame):
         self.app.live_tab.refresh(force=True)
 
     # ---------- ações ----------
-    def select_role(self, rota):
-        self.rota = rota
-        for p, b in self.role_buttons.items():
-            b.configure(style="RoleOn.TButton" if p == rota else "Role.TButton")
-        self.apply_filter()
-        self.fill_mine()
-
     def select_class(self, key, apply=True):
         self.classe = key
         for k, b in self.chips.items():
@@ -735,12 +700,10 @@ class PoolTab(ttk.Frame):
             self.apply_filter()
 
     def toggle(self, cid):
-        name = self.app.champs.name(cid)
-        lst = self.pool[self.rota]
         if cid in self.pool_ids():
-            self.pool[self.rota] = [n for n in lst if self.app.champs.find(n) != cid]
+            self.pool = [n for n in self.pool if self.app.champs.find(n) != cid]
         else:
-            lst.append(name)
+            self.pool.append(self.app.champs.name(cid))
         self.save()
 
     def add_first(self):
@@ -763,10 +726,10 @@ class PoolTab(ttk.Frame):
         term = _normalize(self.search.get())
         common = self.common_var.get() and model is not None
         if model is not None:
-            self.common_chk.configure(state="normal", text="Só os jogados nesta rota")
+            self.common_chk.configure(state="normal", text="Só os jogados na jungle")
         else:
             self.common_chk.configure(state="disabled",
-                                      text="Só os jogados nesta rota (colete partidas e calcule as estatísticas na aba Dados)")
+                                      text="Só os jogados na jungle (colete partidas e calcule as estatísticas na aba Dados)")
         mine = set(self.pool_ids())
 
         visible = []
@@ -775,14 +738,13 @@ class PoolTab(ttk.Frame):
                 continue
             if self.classe and self.classe not in champs.tags.get(cid, []):
                 continue
-            if common and (model.games(cid, self.rota) < config.MIN_GAMES
-                           or model.pick_share(cid, self.rota) < config.MIN_PICK_SHARE):
+            if common and not model.is_jungler(cid):
                 continue
             tile.set_selected(cid in mine)
             visible.append(tile)
 
         if common:
-            visible.sort(key=lambda t: -model.pick_share(t.cid, self.rota))
+            visible.sort(key=lambda t: -model.games(t.cid))
             ordem = "mais jogados primeiro"
         else:
             visible.sort(key=lambda t: champs.name(t.cid).lower())
@@ -798,8 +760,8 @@ class PoolTab(ttk.Frame):
             if cid not in self.tiles_mine:
                 self.tiles_mine[cid] = Tile(self.grid_mine.inner, self.app, cid, on_click=self.toggle)
         self.grid_mine.set_items([self.tiles_mine[c] for c in ids],
-                                 empty_text="Vazia: o app vai considerar todos os campeões.")
-        self.my_title.config(text=f"Minha lista: {ROLE_SHORT[self.rota]} ({len(ids)})")
+                                 empty_text="Vazia: o app vai considerar todos os junglers.")
+        self.my_title.config(text=f"Minha lista de junglers ({len(ids)})")
 
     def icon_ready(self, cid):
         if cid in self.tiles_all:
@@ -821,8 +783,9 @@ class DataTab(ttk.Frame):
         self.app = app
         self.stop_flag = threading.Event()
         self.q: queue.Queue = queue.Queue()
-        self.busy = False
+        self.settings = config.load_settings()
 
+        # resumo
         info = ttk.Frame(self, style="Panel.TFrame")
         info.pack(fill="x", padx=14, pady=(12, 8))
         self.info_db = ttk.Label(info, text="", style="Panel.TLabel")
@@ -830,6 +793,7 @@ class DataTab(ttk.Frame):
         self.info_stats = ttk.Label(info, text="", style="PanelMuted.TLabel")
         self.info_stats.pack(anchor="w", padx=12, pady=(0, 10))
 
+        # botões
         btns = ttk.Frame(self)
         btns.pack(fill="x", padx=14, pady=4)
         self.btn_collect = ttk.Button(btns, text="Coletar partidas", style="Accent.TButton", command=self.collect)
@@ -840,27 +804,91 @@ class DataTab(ttk.Frame):
         self.btn_stats.pack(side="left", padx=(18, 0))
         ttk.Button(btns, text="Verificar atualização", command=self.check_update).pack(side="right")
 
-        ttk.Label(btns, text="Elos:", style="Muted.TLabel").pack(side="left", padx=(24, 4))
-        self.elos = tk.StringVar(value=list(ELOS)[0])
-        ttk.Combobox(btns, textvariable=self.elos, state="readonly", width=30,
-                     values=list(ELOS)).pack(side="left")
+        # ajustes do filtro
+        ttk.Label(self, text="Filtro dos junglers (GM+ do BR):", style="Muted.TLabel").pack(
+            anchor="w", padx=14, pady=(10, 2))
+        adj = ttk.Frame(self)
+        adj.pack(fill="x", padx=14, pady=(0, 4))
+        self.var_wr = tk.StringVar(value=f"{self.settings['winrate_minimo']*100:g}")
+        self.var_games = tk.StringVar(value=str(self.settings["partidas_minimas"]))
+        self.var_jg = tk.StringVar(value=f"{self.settings['jungle_minimo']*100:g}")
+        self.var_patches = tk.StringVar(value=self._patch_label(self.settings["patches"]))
+        self._spin(adj, "Winrate mín. (%)", self.var_wr, 45, 70, 1)
+        self._spin(adj, "Partidas na temporada", self.var_games, 0, 1000, 10)
+        self._spin(adj, "Jungle mín. (%)", self.var_jg, 50, 100, 5)
+        ttk.Label(adj, text="Patches:", style="Muted.TLabel").pack(side="left", padx=(14, 4))
+        cb = ttk.Combobox(adj, textvariable=self.var_patches, state="readonly", width=10,
+                          values=["Último", "Últimos 2", "Últimos 3", "Todos"])
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: self.save_settings())
 
-        ttk.Label(self, style="Muted.TLabel", wraplength=840, justify="left", text=(
-            "A coleta rende cerca de 2.500 partidas por hora (limite da chave da Riot). "
-            "Pode parar e continuar quando quiser: nada se perde. Depois de coletar, "
-            "clique em Calcular estatísticas para atualizar as sugestões.")).pack(anchor="w", padx=14, pady=(8, 6))
+        ttk.Label(self, style="Muted.TLabel", wraplength=900, justify="left", text=(
+            "A coleta pega os Desafiantes e Grão-Mestres do BR com o winrate e as partidas mínimas, "
+            "descobre quais são junglers (pelas 5 partidas mais recentes) e baixa as partidas deles. "
+            "Rende cerca de 2.500 partidas por hora. Pode parar e continuar quando quiser. Depois de "
+            "mudar o filtro, clique em Calcular estatísticas.")).pack(anchor="w", padx=14, pady=(6, 6))
 
-        log_frame = ttk.Frame(self)
-        log_frame.pack(fill="both", expand=True, padx=14, pady=(0, 12))
-        self.log_box = tk.Text(log_frame, bg=PANEL, fg=MUTED, borderwidth=0, highlightthickness=0,
-                               font=("Consolas", 9), state="disabled", wrap="word")
-        self.log_box.pack(side="left", fill="both", expand=True)
-        sb = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_box.yview)
+        # junglers encontrados | registro
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        body.columnconfigure(0, weight=3)
+        body.columnconfigure(1, weight=2)
+        body.rowconfigure(1, weight=1)
+        self.jg_title = ttk.Label(body, text="Junglers que passam no filtro", style="Muted.TLabel")
+        self.jg_title.grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ttk.Label(body, text="Registro", style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(10, 0))
+
+        jf = ttk.Frame(body)
+        jf.grid(row=1, column=0, sticky="nsew")
+        cols = ("nick", "elo", "wr", "jg", "jogos")
+        self.jg_tree = ttk.Treeview(jf, columns=cols, show="headings", style="Small.Treeview")
+        for c, h, w, a in (("nick", "Jogador", 140, "w"), ("elo", "Elo · PDL", 150, "w"), ("wr", "Winrate", 62, "center"),
+                           ("jg", "Jungle", 56, "center"), ("jogos", "Partidas", 64, "center")):
+            self.jg_tree.heading(c, text=h, anchor=a)
+            self.jg_tree.column(c, width=w, anchor=a, stretch=(c == "nick"))
+        self.jg_tree.pack(side="left", fill="both", expand=True)
+        self.jg_tree.bind("<Configure>", lambda e: self.jg_tree.column(
+            "nick", width=max(110, e.width - 150 - 62 - 56 - 64 - 4)))
+        sb = ttk.Scrollbar(jf, orient="vertical", command=self.jg_tree.yview)
         sb.pack(side="right", fill="y")
-        self.log_box.configure(yscrollcommand=sb.set)
+        self.jg_tree.configure(yscrollcommand=sb.set)
+
+        lf = ttk.Frame(body)
+        lf.grid(row=1, column=1, sticky="nsew", padx=(10, 0))
+        self.log_box = tk.Text(lf, bg=PANEL, fg=MUTED, borderwidth=0, highlightthickness=0,
+                               font=("Consolas", 9), state="disabled", wrap="word", width=30)
+        self.log_box.pack(side="left", fill="both", expand=True)
+        sb2 = ttk.Scrollbar(lf, orient="vertical", command=self.log_box.yview)
+        sb2.pack(side="right", fill="y")
+        self.log_box.configure(yscrollcommand=sb2.set)
 
         self.update_info()
         self.after(300, self._poll)
+
+    @staticmethod
+    def _patch_label(n):
+        return {1: "Último", 2: "Últimos 2", 3: "Últimos 3"}.get(n, "Todos")
+
+    def _spin(self, parent, label, var, lo, hi, step):
+        ttk.Label(parent, text=label + ":", style="Muted.TLabel").pack(
+            side="left", padx=(0 if not parent.winfo_children() else 14, 4))
+        sp = tk.Spinbox(parent, from_=lo, to=hi, increment=step, textvariable=var, width=5,
+                        bg=FIELD, fg=FG, buttonbackground=FIELD, insertbackground=FG,
+                        highlightthickness=0, relief="flat", command=self.save_settings)
+        sp.pack(side="left")
+        sp.bind("<FocusOut>", lambda e: self.save_settings())
+        sp.bind("<Return>", lambda e: self.save_settings())
+
+    def save_settings(self):
+        try:
+            self.settings["winrate_minimo"] = max(0.0, min(1.0, float(self.var_wr.get().replace(",", ".")) / 100))
+            self.settings["partidas_minimas"] = max(0, int(float(self.var_games.get())))
+            self.settings["jungle_minimo"] = max(0.0, min(1.0, float(self.var_jg.get().replace(",", ".")) / 100))
+        except ValueError:
+            return
+        self.settings["patches"] = {"Último": 1, "Últimos 2": 2, "Últimos 3": 3}.get(self.var_patches.get(), 0)
+        config.save_settings(self.settings)
+        self.update_info()
 
     def log(self, msg):
         self.q.put(("log", msg))
@@ -881,6 +909,7 @@ class DataTab(ttk.Frame):
                         self.app.load_model(silent=True)
                         self.app.live_tab.refresh(force=True)
                         self.app.pool_tab.refresh_model()
+                        self.update_info()
                 elif kind == "error":
                     self.set_busy(False)
                     messagebox.showerror("Erro", data)
@@ -890,21 +919,28 @@ class DataTab(ttk.Frame):
 
     def update_info(self):
         try:
-            from database import connect, count_matches
-            n = count_matches(connect())
+            from database import connect, count_matches, jungle_mains
+            conn = connect()
+            n = count_matches(conn)
+            mains = jungle_mains(conn, self.settings)
         except Exception:
-            n = 0
-        self.info_db.config(text=f"Partidas coletadas: {n:,}".replace(",", "."))
-        if self.app.model is not None:
-            from stats import load_stats
-            s = load_stats()
-            self.info_stats.config(text=f"Estatísticas atuais: {s['partidas']} partidas "
-                                        f"(patches {', '.join(s['patches'])})")
+            n, mains = 0, []
+        self.info_db.config(text=f"Partidas coletadas: {n}   |   Junglers no filtro atual: {len(mains)}")
+        m = self.app.model
+        if m is not None:
+            i = m.info
+            self.info_stats.config(text=f"Estatísticas atuais: {i.get('lados_validos')} partidas de "
+                                        f"{i.get('junglers')} junglers (patches {', '.join(i.get('patches') or [])})")
         else:
             self.info_stats.config(text="Estatísticas ainda não calculadas.")
+        self.jg_tree.delete(*self.jg_tree.get_children())
+        for mm in mains:
+            self.jg_tree.insert("", "end", values=(mm["nick"], f"{mm['elo']} · {mm['pdl']}",
+                                                   f"{mm['winrate']*100:.1f}%", f"{mm['jungle']*100:.0f}%",
+                                                   mm["jogos_coletados"]))
+        self.jg_title.config(text=f"Junglers que passam no filtro ({len(mains)})")
 
     def set_busy(self, busy, collecting=False):
-        self.busy = busy
         self.btn_collect.configure(state="disabled" if busy else "normal")
         self.btn_stats.configure(state="disabled" if busy else "normal")
         self.btn_stop.configure(state="normal" if busy and collecting else "disabled")
@@ -914,10 +950,11 @@ class DataTab(ttk.Frame):
         if not key:
             messagebox.showerror("Sem chave", "Coloque sua chave da Riot no arquivo .env (RIOT_API_KEY=RGAPI-...).")
             return
-        tiers = ELOS[self.elos.get()]
+        self.save_settings()
         self.stop_flag.clear()
         self.set_busy(True, collecting=True)
         self.log("Iniciando coleta...")
+        settings = dict(self.settings)
 
         def run():
             try:
@@ -925,8 +962,7 @@ class DataTab(ttk.Frame):
                 from database import connect
                 from riot_api import RiotClient
                 client = RiotClient(key, config.PLATFORM, config.REGION)
-                conn = connect()
-                novas = collect(client, conn, tiers, log=self.log, should_stop=self.stop_flag.is_set)
+                novas = collect(client, connect(), settings, log=self.log, should_stop=self.stop_flag.is_set)
                 self.log(f"Coleta finalizada: {novas} partidas novas.")
                 self.q.put(("done", "collect"))
             except Exception as e:
@@ -961,16 +997,18 @@ class DataTab(ttk.Frame):
         self.stop_flag.set()
 
     def calc_stats(self):
+        self.save_settings()
         self.set_busy(True)
         self.log("Calculando estatísticas...")
+        settings = dict(self.settings)
 
         def run():
             try:
                 from database import connect
                 from stats import build_stats, save_stats
-                s = build_stats(connect())
+                s = build_stats(connect(), settings)
                 save_stats(s)
-                self.log(f"Estatísticas geradas com {s['partidas']} partidas.")
+                self.log(f"Estatísticas geradas: {s['lados_validos']} partidas de {s['junglers']} junglers.")
                 self.q.put(("done", "stats"))
             except Exception as e:
                 self.log(f"Erro: {e}")
