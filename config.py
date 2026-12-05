@@ -30,8 +30,8 @@ POSITION_NAMES = {
 SMITE_ID = 11
 
 # ---------------- Coleta ----------------
-COLLECT_DAYS = 28            # só partidas dos últimos N dias (~2 patches)
-MAX_MATCHES_PER_PLAYER = 200 # partidas recentes baixadas por jungler
+PATCH_DAYS = 14              # duração aproximada de um patch
+MAX_PATCHES = 5              # até quantos patches para trás dá para ir
 TRIAGE_MATCHES = 5           # partidas olhadas para saber se o jogador é jungler
 TRIAGE_MIN_SHARE = 0.6       # na triagem: 3 de 5 na jungle já segue para a coleta
 RECLASSIFY_DAYS = 7          # reconfere a função de cada jogador depois de N dias
@@ -82,6 +82,22 @@ def elo_score(tier: str, division: str | None, lp: int) -> int:
         return 8000 + (lp or 0)
     base = {"diamond": 7000, "emerald": 6000}.get(tier, 0)
     return base + (3 - DIVISIONS.index(division)) * 100 + (lp or 0) if division in DIVISIONS else base
+
+
+def patches_window(ps: dict) -> int:
+    """Quantos patches para trás a coleta busca (0 = "Todos" vira o máximo)."""
+    n = int(ps.get("patches") or 0)
+    return MAX_PATCHES if n <= 0 else min(n, MAX_PATCHES)
+
+
+def collect_days(ps: dict) -> int:
+    """Janela de dias da coleta: cobre os patches escolhidos com uma semana de folga."""
+    return patches_window(ps) * PATCH_DAYS + 7
+
+
+def max_matches_per_player(ps: dict) -> int:
+    """Partidas baixadas por jungler: 100 por patch, até 500."""
+    return min(100 * patches_window(ps), 500)
 
 
 def stats_path(perfil: str) -> Path:

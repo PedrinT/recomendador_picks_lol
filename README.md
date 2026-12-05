@@ -57,7 +57,10 @@ algumas horas), depois **Parar → Calcular estatísticas**.
 2. Fica com quem tem **winrate ≥ 54%** e **≥ 100 partidas** na temporada.
 3. **Triagem**: olha as 5 partidas mais recentes de cada um para saber se é jungler.
    Quem não é fica marcado e só é reconferido depois de 7 dias.
-4. Para os junglers, baixa até 200 partidas ranqueadas dos últimos 28 dias.
+4. Para os junglers, baixa as partidas ranqueadas dos patches escolhidos (até 5
+   patches para trás, ~77 dias): 100 partidas por patch, até 500 por jungler.
+   Se você aumentar o número de patches, a próxima coleta volta nos junglers já
+   coletados para buscar as partidas mais antigas.
 
 Filtros de qualidade em cada partida: só soloq, sem partidas com menos de 15
 minutos, e jungler sem Golpear descarta a partida (rota registrada errada).

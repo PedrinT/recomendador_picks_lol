@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS jogadores (
     triagem_em     INTEGER,      -- quando a função foi conferida
     triagem_jungle REAL,         -- parte das partidas recentes na jungle
     coletado_em    INTEGER,      -- última vez que baixamos as partidas dele
-    ordem          INTEGER       -- para processar do elo mais alto ao mais baixo
+    ordem          INTEGER,      -- para processar do elo mais alto ao mais baixo
+    janela_dias    INTEGER       -- janela (em dias) usada na última coleta dele
 );
 """
 
@@ -45,9 +46,10 @@ def connect(path=DB_PATH) -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     # bancos criados por versões antigas não têm a coluna "ordem"
     cols = {r[1] for r in conn.execute("PRAGMA table_info(jogadores)")}
-    if "ordem" not in cols:
-        conn.execute("ALTER TABLE jogadores ADD COLUMN ordem INTEGER")
-        conn.commit()
+    for col in ("ordem", "janela_dias"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE jogadores ADD COLUMN {col} INTEGER")
+    conn.commit()
     return conn
 
 

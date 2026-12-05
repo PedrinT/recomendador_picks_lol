@@ -46,27 +46,30 @@ def candidates(conn, settings: dict) -> list[tuple]:
     """Jogadores que passam no filtro de winrate, do maior PDL para o menor."""
     elos = config.allowed_elos(settings)
     rows = conn.execute(
-        """SELECT puuid, vitorias, derrotas, triagem_em, triagem_jungle, coletado_em, elo
+        """SELECT puuid, vitorias, derrotas, triagem_em, triagem_jungle, coletado_em, elo, janela_dias
            FROM jogadores ORDER BY COALESCE(ordem, 8000 + pdl) DESC""").fetchall()
+    days = config.collect_days(settings)
     out = []
-    for puuid, w, l, triagem_em, triagem_jungle, coletado_em, elo in rows:
+    for puuid, w, l, triagem_em, triagem_jungle, coletado_em, elo, janela in rows:
         if elo not in elos:
             continue
         total = (w or 0) + (l or 0)
         if total >= settings["partidas_minimas"] and w / total >= settings["winrate_minimo"]:
+            if (janela or 28) < days:
+                coletado_em = None   # janela aumentou: volta nele para pegar as partidas mais antigas
             out.append((puuid, triagem_em, triagem_jungle, coletado_em))
     return out
 
 
-def _all_ids(client, puuid, start_time) -> list[str]:
-    """IDs das partidas recentes, em páginas de 100, até o máximo configurado."""
+def _all_ids(client, puuid, start_time, limit) -> list[str]:
+    """IDs das partidas recentes, em páginas de 100, até o limite."""
     ids = []
-    while len(ids) < config.MAX_MATCHES_PER_PLAYER:
+    while len(ids) < limit:
         page = client.match_ids(puuid, count=100, start=len(ids), start_time=start_time)
         ids.extend(page)
         if len(page) < 100:
             break
-    return ids[: config.MAX_MATCHES_PER_PLAYER]
+    return ids[:limit]
 
 
 def _fetch(client, conn, match_ids, should_stop, progress=None) -> int:
@@ -110,7 +113,10 @@ def collect(client: RiotClient, conn, settings: dict | None = None, max_new: int
     log(f"Partidas já no banco: {count_matches(conn)}")
 
     now = time.time()
-    start_time = int(now - config.COLLECT_DAYS * 86400)
+    start_time = int(now - config.collect_days(settings) * 86400)
+    limit = config.max_matches_per_player(settings)
+    log(f"Buscando partidas dos últimos {config.patches_window(settings)} patches "
+        f"(~{config.collect_days(settings)} dias, até {limit} por jungler)")
     new_total = 0
     junglers = 0
     total = len(cands)
@@ -142,13 +148,14 @@ def collect(client: RiotClient, conn, settings: dict | None = None, max_new: int
                     log(f"{tag} não é jungler ({share*100:.0f}% na jungle)")
                     continue
 
-            ids = _all_ids(client, puuid, start_time)
+            ids = _all_ids(client, puuid, start_time, limit)
             novas_dele = sum(1 for m in ids if not has_match(conn, m))
             junglers += 1
             log(f"{tag} jungler encontrado! Baixando {novas_dele} partidas novas dele...")
             new_total += _fetch(client, conn, ids, should_stop,
                                 progress=lambda f, t: log(f"      {f}/{t} partidas"))
-            conn.execute("UPDATE jogadores SET coletado_em = ? WHERE puuid = ?", (int(time.time()), puuid))
+            conn.execute("UPDATE jogadores SET coletado_em = ?, janela_dias = ? WHERE puuid = ?",
+                         (int(time.time()), config.collect_days(settings), puuid))
             conn.commit()
             log(f"{tag} junglers: {junglers} | partidas novas nesta coleta: {new_total} "
                 f"| total no banco: {count_matches(conn)}")

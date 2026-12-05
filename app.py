@@ -1103,11 +1103,12 @@ class DataTab(ttk.Frame):
         self._spin(adj, "Jungle mín. (%)", self.var_jg, 50, 100, 5)
         ttk.Label(adj, text="Patches:", style="Muted.TLabel").pack(side="left", padx=(14, 4))
         cb = ttk.Combobox(adj, textvariable=self.var_patches, state="readonly", width=10,
-                          values=["Último", "Últimos 2", "Últimos 3", "Todos"])
+                          values=["Último", "Últimos 2", "Últimos 3", "Últimos 4", "Últimos 5", "Todos"])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self.save_settings())
 
         ttk.Label(self, style="Muted.TLabel", wraplength=900, justify="left", text=(
+            "Patches vale para a coleta e para as estatísticas. "
             "A coleta pega os jogadores dos elos escolhidos com o winrate e as partidas mínimas, "
             "descobre quais são junglers (pelas 5 partidas mais recentes) e baixa as partidas deles. "
             "Rende cerca de 2.500 partidas por hora. Pode parar e continuar quando quiser. Depois de "
@@ -1179,7 +1180,7 @@ class DataTab(ttk.Frame):
 
     @staticmethod
     def _patch_label(n):
-        return {1: "Último", 2: "Últimos 2", 3: "Últimos 3"}.get(n, "Todos")
+        return {1: "Último", 2: "Últimos 2", 3: "Últimos 3", 4: "Últimos 4", 5: "Últimos 5"}.get(n, "Todos")
 
     def _spin(self, parent, label, var, lo, hi, step):
         ttk.Label(parent, text=label + ":", style="Muted.TLabel").pack(
@@ -1203,7 +1204,8 @@ class DataTab(ttk.Frame):
                 ps["paginas_por_divisao"] = max(1, int(float(self.var_pages.get())))
         except ValueError:
             return
-        ps["patches"] = {"Último": 1, "Últimos 2": 2, "Últimos 3": 3}.get(self.var_patches.get(), 0)
+        ps["patches"] = {"Último": 1, "Últimos 2": 2, "Últimos 3": 3,
+                         "Últimos 4": 4, "Últimos 5": 5}.get(self.var_patches.get(), 0)
         if self.app.perfil == "alto":
             ps["incluir_mestre"] = bool(self.var_master.get())
         config.save_settings(self.app.full_settings)
